@@ -35,11 +35,12 @@ something hard to guess, since topics on ntfy.sh are public). Options:
 The public feeds don't let web pages fetch from them directly, so the app needs a relay
 that fetches flight data server-side. Pick one:
 
-**A. Free cloud relay (Deno Deploy): works anywhere, phone notifications from the app**
-1. Sign in at https://dash.deno.com with GitHub → New Project → pick this repo.
-2. Entrypoint: `relay/main.ts`. Deploy. You get a URL like `https://overhead-xxxx.deno.dev`.
-3. In the app: Settings → Relay URL → paste that URL → Save.
-(Optional: set env var `ALLOWED_ORIGIN=https://khashoggi.github.io` so only your app can use it.)
+**A. Free cloud hosting with relay (Vercel): works anywhere**
+1. Go to https://vercel.com/new, sign in with GitHub, and import this repo. Leave every setting at its default and press Deploy.
+2. Open the `https://overhead-plane-alerts-….vercel.app` URL it gives you (on iPhone: Safari → Share → Add to Home Screen).
+   The app and the relay (`api/aircraft.js`) share that address, so it uses the relay automatically.
+(To keep using the GitHub Pages copy instead, paste the Vercel URL into Settings → Relay URL.
+Optional: set env var `ALLOWED_ORIGIN` to limit which sites can use the relay.)
 
 **B. Your own always-on computer (Mac, Raspberry Pi)**
     python3 scanner/plane_notifier.py --serve 8080 --lat YOUR_LAT --lon YOUR_LON --ntfy-topic YOUR_TOPIC
