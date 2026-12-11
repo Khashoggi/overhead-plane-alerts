@@ -91,11 +91,31 @@ def fetch_aircraft(cfg):
     return fetch_point(cfg["lat"], cfg["lon"], max(1, math.ceil(cfg["radius_nm"]) + 1), cfg["source"])[0]
 
 
+def _load_type_names():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "aircraft_types.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except OSError:
+        return {}
+
+
+TYPE_NAMES = _load_type_names()
+
+
+def type_label(ac):
+    """'B738 – Boeing 737-800' style label from the ICAO type designator."""
+    code = ac.get("t")
+    desc = ac.get("desc") or ""
+    name = TYPE_NAMES.get(code) or " ".join(w if any(c.isdigit() for c in w) else w.capitalize() for w in desc.split())
+    if code and name:
+        return f"{code} – {name}"
+    return code or name or "Unknown type"
+
+
 def describe(ac, dist):
     callsign = (ac.get("flight") or "").strip() or ac.get("r") or ac.get("hex", "?").upper()
-    type_code = ac.get("t") or "?"
-    type_desc = ac.get("desc")
-    kind = f"{type_desc} ({type_code})" if type_desc else type_code
+    kind = type_label(ac)
 
     alt = ac.get("alt_baro", ac.get("alt_geom"))
     if alt == "ground":

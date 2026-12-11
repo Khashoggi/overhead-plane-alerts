@@ -62,11 +62,20 @@ function classify(aircraft, s) {
     .sort((a, b) => a.dist - b.dist);
 }
 
+// ICAO type designator -> model name (aircraft_types.json, loaded by the app).
+let TYPE_NAMES = {};
+function setTypeNames(t) { TYPE_NAMES = t || {}; }
+const titleCase = s => s.split(" ").map(w => /\d/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase()).join(" ");
+function typeLabel(ac) {
+  const name = TYPE_NAMES[ac.t] || (ac.desc ? titleCase(ac.desc) : "");
+  if (ac.t && name) return `${ac.t} – ${name}`;
+  return ac.t || name || "Unknown type";
+}
+
 function describe(p) {
   const ac = p.ac;
   const callsign = (ac.flight || "").trim() || ac.r || (ac.hex || "?").toUpperCase();
-  const type = ac.t || "?";
-  const kind = ac.desc ? `${ac.desc} (${type})` : type;
+  const kind = typeLabel(ac);
   const alt = p.alt === "ground" ? "on ground" :
     p.alt == null ? "altitude unknown" : `${Math.round(p.alt).toLocaleString("en-US")} ft`;
   const rate = ac.baro_rate ?? ac.geom_rate;
@@ -109,7 +118,7 @@ const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compass = deg => COMPASS[Math.round(deg / 45) % 8];
 
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, setTypeNames, typeLabel };
 }
 
 /* ---------- browser app ---------- */
@@ -121,6 +130,7 @@ if (typeof window !== "undefined") (function app() {
   let history = JSON.parse(localStorage.getItem("overhead.history") || "[]");
   let planes = [];
   let airports = [];
+  fetch("aircraft_types.json").then(r => r.json()).then(t => { setTypeNames(t); renderList(); }).catch(() => {});
   fetch("airports.json").then(r => r.json()).then(a => { airports = a; draw(); }).catch(() => {});
   let timer = null, wakeLock = null, swReg = null;
 
@@ -383,9 +393,9 @@ if (typeof window !== "undefined") (function app() {
       const x = C + rr * Math.cos(ang), y = C + rr * Math.sin(ang), sz = 5 + a.size * 3;
       g.strokeStyle = col("--accent"); g.lineWidth = a.size === 3 ? 4 : 3; g.globalAlpha = a.size === 1 ? 0.6 : 0.95;
       g.beginPath(); g.moveTo(x, y - sz); g.lineTo(x + sz, y); g.lineTo(x, y + sz); g.lineTo(x - sz, y); g.closePath(); g.stroke();
-      g.fillStyle = col("--accent"); g.textAlign = "center";
-      g.font = `${a.size === 3 ? "bold 22" : "20"}px -apple-system, sans-serif`;
-      g.fillText(a.code, x, y + sz + 22); g.globalAlpha = 1;
+      g.fillStyle = col("--accent"); g.textAlign = "left"; g.textBaseline = "middle";
+      g.font = `${a.size === 3 ? "bold 26" : a.size === 2 ? "bold 24" : "22"}px -apple-system, sans-serif`;
+      g.fillText(a.code, x + sz + 6, y); g.globalAlpha = 1; g.textBaseline = "alphabetic";
     }
     $("airportsLine").textContent = near.length
       ? "Nearest airports: " + near.slice(0, 3).map(a => `${a.code} ${a.dist.toFixed(1)} nm ${compass(a.brg)}`).join(" · ")
