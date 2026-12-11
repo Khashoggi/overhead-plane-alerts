@@ -83,3 +83,13 @@ Emergency alerts go to ntfy at top priority.
 Every alert is logged on the device for 31 days. The Log & stats card shows today,
 yesterday or the last 7 days: how many planes passed overhead, the busiest hour,
 an hour-by-hour bar chart (hover a bar for its count), and the most common types.
+
+## Approach alerts
+Using each plane's ground speed and track, the app predicts its closest approach to you.
+If it will pass within your overhead radius within the warning time (default 60 s), you get
+a heads-up such as "N37502 overhead in ~45 s from the W", and a dashed orange line on the
+radar shows its predicted path to that point. Toggle and timing are in Settings.
+
+## Map underlay
+A faint dark street map (CARTO basemap, © OpenStreetMap contributors) sits under the radar.
+Switch it off in Settings.

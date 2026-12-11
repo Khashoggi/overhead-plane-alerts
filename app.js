@@ -4,6 +4,7 @@
 const DEFAULTS = {
   lat: null, lon: null,
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30, trails: true, trailSec: 15,
+  approach: true, approachSec: 60, mapUnderlay: true,
   alertEmergency: true, alertMilitary: true, alertHeli: true, watchlist: "",
   source: "auto", localUrl: "", relayUrl: "", ntfy: "",
 };
@@ -164,6 +165,22 @@ function specialKind(ac, s) {
   return null;
 }
 
+/**
+ * Closest point of approach to (lat, lon) assuming constant ground speed and track.
+ * Returns { t: seconds until CPA, d: CPA distance nm, lat, lon } or null if not moving / moving away.
+ */
+function approachOf(ac, lat, lon) {
+  if (typeof ac.gs !== "number" || typeof ac.track !== "number" || ac.gs < 30) return null;
+  const kx = 60 * Math.cos(lat * Math.PI / 180);         // nm per degree of longitude
+  const x = (ac.lon - lon) * kx, y = (ac.lat - lat) * 60;  // nm east / north of you
+  const v = ac.gs / 3600, tr = ac.track * Math.PI / 180;   // nm per second
+  const vx = v * Math.sin(tr), vy = v * Math.cos(tr);
+  const t = -(x * vx + y * vy) / (v * v);
+  if (t <= 0) return null;
+  const cx = x + vx * t, cy = y + vy * t;
+  return { t, d: Math.hypot(cx, cy), lat: lat + cy / 60, lon: lon + cx / kx };
+}
+
 /** Summaries for the daily log: hourly counts and most common types. */
 function logStats(entries) {
   const hours = Array(24).fill(0), types = new Map();
@@ -179,7 +196,7 @@ const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compass = deg => COMPASS[Math.round(deg / 45) % 8];
 
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots, specialKind, logStats };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots, specialKind, logStats, approachOf };
 }
 
 /* ---------- browser app ---------- */
@@ -237,6 +254,8 @@ if (typeof window !== "undefined") (function app() {
     $("viewR").value = settings.viewNm; $("cooldown").value = settings.cooldownMin;
     $("alertEmergency").checked = settings.alertEmergency !== false; $("alertMilitary").checked = settings.alertMilitary !== false;
     $("alertHeli").checked = settings.alertHeli !== false; $("watchlist").value = settings.watchlist || "";
+    $("approach").checked = settings.approach !== false; $("approachSec").value = settings.approachSec ?? DEFAULTS.approachSec;
+    $("mapUnderlay").checked = settings.mapUnderlay !== false;
     $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
@@ -249,6 +268,8 @@ if (typeof window !== "undefined") (function app() {
       viewNm: num("viewR", DEFAULTS.viewNm), cooldownMin: num("cooldown", DEFAULTS.cooldownMin),
       alertEmergency: $("alertEmergency").checked, alertMilitary: $("alertMilitary").checked,
       alertHeli: $("alertHeli").checked, watchlist: $("watchlist").value.trim(),
+      approach: $("approach").checked, approachSec: Math.max(10, num("approachSec", DEFAULTS.approachSec)),
+      mapUnderlay: $("mapUnderlay").checked,
       trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
       source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
     };
@@ -257,6 +278,7 @@ if (typeof window !== "undefined") (function app() {
   fillForm();
   if (settings.lat == null) $("settingsBox").open = true;
 
+  $("mapUnderlay").onchange = () => { readForm(); draw(); };
   $("trails").onchange = () => { readForm(); draw(); if (running) schedule(); };
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
   $("saveBtn").onclick = () => {
@@ -431,6 +453,24 @@ if (typeof window !== "undefined") (function app() {
         logEntry(p, d, sp.kind);
         sendAlert(d, sp);
       }
+      // approach alerts: predicted to pass within the overhead radius soon
+      if (settings.approach !== false) for (const p of planes) {
+        if (p.overhead || p.alt === "ground") continue;
+        if (settings.maxAltFt > 0 && typeof p.alt === "number" && p.alt > settings.maxAltFt) continue;
+        const a = approachOf(p.ac, settings.lat, settings.lon);
+        if (!a || a.d > settings.radiusNm || a.t > (settings.approachSec || 60)) continue;
+        const key = `approach:${p.ac.hex}`;
+        if (now - (seenSpecial[key] || 0) < settings.cooldownMin * 60000) continue;
+        if (now - (seen[p.ac.hex] || 0) < settings.cooldownMin * 60000) continue; // already alerted overhead
+        seenSpecial[key] = now;
+        await enrich(p.ac);
+        const d = describe(p), sp = specialKind(p.ac, settings);
+        const from = compass(p.brg);
+        d.title = `${sp ? sp.emoji + " " : ""}${p.ac.r || d.callsign} overhead in ~${Math.max(5, Math.round(a.t / 5) * 5)} s from the ${from}`;
+        d.body = d.body.replace(/\n[^\n]*nm away/, `\nPasses ${a.d.toFixed(1)} nm from you, now ${p.dist.toFixed(1)} nm ${from}`);
+        logEntry(p, d, "approach");
+        sendAlert(d, { kind: "approach", tag: "eyes", priority: 4 });
+      }
       for (const k of Object.keys(seenSpecial)) if (now - seenSpecial[k] > settings.cooldownMin * 60000) delete seenSpecial[k];
       localStorage.setItem("overhead.seenSpecial", JSON.stringify(seenSpecial));
       history = history.filter(h => now - h.t < 31 * 86400000).slice(0, 5000);
@@ -599,11 +639,52 @@ if (typeof window !== "undefined") (function app() {
   }
   $("logRange").onchange = renderLog;
 
+  // Map underlay: dark CARTO basemap tiles (OpenStreetMap data), drawn faintly inside the radar circle.
+  const tileCache = new Map();
+  function tileImg(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    let img = tileCache.get(key);
+    if (!img) {
+      img = new Image();
+      img.referrerPolicy = "no-referrer";
+      img.onload = () => draw();
+      img.src = `https://${"abcd"[(x + y) % 4]}.basemaps.cartocdn.com/dark_all/${key}@2x.png`;
+      tileCache.set(key, img);
+      if (tileCache.size > 300) tileCache.delete(tileCache.keys().next().value);
+    }
+    return img.complete && img.naturalWidth ? img : null;
+  }
+  function drawMap(g, C, R) {
+    const lat = settings.lat, lon = settings.lon;
+    const pxPerNm = R / settings.viewNm;
+    const nmPerTilePxZ0 = 156543.03392 * Math.cos(lat * Math.PI / 180) / 1852;   // at zoom 0
+    const z = Math.max(3, Math.min(17, Math.ceil(Math.log2(nmPerTilePxZ0 * pxPerNm))));
+    const k = nmPerTilePxZ0 / 2 ** z * pxPerNm;      // canvas px per tile px (1..2)
+    const n = 256 * 2 ** z;
+    const wx = (lon + 180) / 360 * n;
+    const sl = Math.sin(lat * Math.PI / 180);
+    const wy = (0.5 - Math.log((1 + sl) / (1 - sl)) / (4 * Math.PI)) * n;
+    const half = C / k;
+    g.save();
+    g.beginPath(); g.arc(C, C, R, 0, 2 * Math.PI); g.clip();
+    g.globalAlpha = 0.55;
+    for (let tx = Math.floor((wx - half) / 256); tx <= Math.floor((wx + half) / 256); tx++) {
+      for (let ty = Math.floor((wy - half) / 256); ty <= Math.floor((wy + half) / 256); ty++) {
+        if (ty < 0 || ty >= 2 ** z) continue;
+        const img = tileImg(z, ((tx % 2 ** z) + 2 ** z) % 2 ** z, ty);
+        if (img) g.drawImage(img, C + (tx * 256 - wx) * k, C + (ty * 256 - wy) * k, 256 * k + 0.5, 256 * k + 0.5);
+      }
+    }
+    g.restore();
+  }
+
   function draw() {
     const c = $("radar"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
     const css = getComputedStyle(document.documentElement);
     const col = n => css.getPropertyValue(n).trim();
     g.clearRect(0, 0, W, W);
+    if (settings.mapUnderlay !== false && settings.lat != null) drawMap(g, C, R);
+    $("mapCredit").hidden = !(settings.mapUnderlay !== false && settings.lat != null);
     g.strokeStyle = col("--line"); g.lineWidth = 2; g.fillStyle = col("--muted"); g.font = "24px -apple-system, sans-serif";
     for (let i = 1; i <= 4; i++) { g.beginPath(); g.arc(C, C, (R * i) / 4, 0, 2 * Math.PI); g.stroke(); }
     g.beginPath(); g.moveTo(C - R, C); g.lineTo(C + R, C); g.moveTo(C, C - R); g.lineTo(C, C + R); g.stroke();
@@ -704,6 +785,15 @@ if (typeof window !== "undefined") (function app() {
       const x = C + rr * Math.cos(a), y = C + rr * Math.sin(a);
       const color = p.overhead ? col("--warn") : col("--text");
       planeXY.push({ hex: p.ac.hex, x, y });
+      if (settings.approach !== false && !p.overhead) {   // dashed line to predicted closest approach
+        const ap = approachOf(p.ac, settings.lat, settings.lon);
+        if (ap && ap.d <= settings.radiusNm && ap.t <= (settings.approachSec || 60) * 3) {
+          const dd = distanceNm(settings.lat, settings.lon, ap.lat, ap.lon), ab = (bearingDeg(settings.lat, settings.lon, ap.lat, ap.lon) - 90) * Math.PI / 180;
+          const r2 = Math.min(dd / settings.viewNm, 1) * R;
+          g.strokeStyle = col("--warn"); g.setLineDash([10, 8]); g.lineWidth = 2;
+          g.beginPath(); g.moveTo(x, y); g.lineTo(C + r2 * Math.cos(ab), C + r2 * Math.sin(ab)); g.stroke(); g.setLineDash([]);
+        }
+      }
       if (p.ac.hex && p.ac.hex === selectedHex) {   // selected target ring
         g.strokeStyle = "#ffffff"; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 30, 0, 2 * Math.PI); g.stroke(); g.lineWidth = 2;
       }

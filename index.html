@@ -92,6 +92,7 @@
 
   <div class="card">
     <canvas id="radar" width="1040" height="1040" aria-label="Radar view of nearby aircraft"></canvas>
+    <div id="mapCredit" class="muted" style="text-align:right;font-size:10px" hidden>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions" target="_blank" rel="noopener" style="color:inherit">CARTO</a></div>
     <div id="airportsLine" class="muted" style="text-align:center;margin-top:6px"></div>
     <div class="row" style="justify-content:center;margin-top:10px">
       <button id="startBtn" class="primary">Start watching</button>
@@ -135,6 +136,11 @@
           <input id="trails" type="checkbox" style="width:auto"> Breadcrumb trails</label></div>
         <div><label for="trailSec">Trail length (seconds)</label><input id="trailSec" type="number" step="5" min="3" max="300"></div>
       </div>
+      <div class="grid2">
+        <div><label class="chk" style="margin-top:14px"><input id="approach" type="checkbox"> Approach alerts (heads-up before a plane gets overhead)</label></div>
+        <div><label for="approachSec">Warn this many seconds ahead</label><input id="approachSec" type="number" step="15" min="10" max="600"></div>
+      </div>
+      <label class="chk" style="margin-top:10px"><input id="mapUnderlay" type="checkbox"> Map underlay on radar</label>
       <label>Special alerts (anywhere on the radar, not just overhead)</label>
       <div class="row" style="gap:14px">
         <label class="chk"><input id="alertEmergency" type="checkbox"> Emergency squawks (7500/7600/7700)</label>
