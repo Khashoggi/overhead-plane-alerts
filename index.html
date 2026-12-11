@@ -23,7 +23,7 @@
   main { max-width: 760px; margin: 0 auto; padding: 16px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   h1 { font-size: 22px; margin: 0; letter-spacing: .2px; }
-  .status { font-size: 13px; color: var(--muted); }
+  .status { font-size: 13px; color: var(--muted); text-align: right; max-width: 70%; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: middle; }
   .dot.live { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
   .dot.err { background: var(--alert); }
@@ -94,9 +94,11 @@
       </div>
       <label for="source">Data source</label>
       <select id="source">
-        <option value="auto">Automatic (adsb.lol, then airplanes.live)</option>
-        <option value="adsb.lol">adsb.lol</option>
+        <option value="auto">Automatic (first feed that works)</option>
         <option value="airplanes.live">airplanes.live</option>
+        <option value="adsb.lol">adsb.lol</option>
+        <option value="adsb.fi">adsb.fi</option>
+        <option value="opensky">OpenSky (checks every 4 min)</option>
         <option value="local">My own receiver (readsb/tar1090)</option>
       </select>
       <div id="localBox" hidden>

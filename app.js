@@ -6,11 +6,25 @@ const DEFAULTS = {
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30,
   source: "auto", localUrl: "", ntfy: "",
 };
+// Public feeds in the order "Automatic" tries them. The first that answers is remembered.
 const SOURCES = {
-  "adsb.lol": (lat, lon, r) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${r}`,
   "airplanes.live": (lat, lon, r) => `https://api.airplanes.live/v2/point/${lat}/${lon}/${r}`,
+  "adsb.lol": (lat, lon, r) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${r}`,
+  "adsb.fi": (lat, lon, r) => `https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${r}`,
+  "opensky": null, // special-cased: different format and a small free quota
 };
 const POLL_MS = 10000;
+const OPENSKY_POLL_MS = 240000; // anonymous OpenSky allows ~400 requests/day
+
+/** Convert an OpenSky /states/all response into readsb-style aircraft objects. */
+function fromOpenSky(d) {
+  return (d.states || []).map(st => ({
+    hex: st[0], flight: st[1], lon: st[5], lat: st[6],
+    alt_baro: st[8] ? "ground" : (st[7] != null ? st[7] * 3.28084 : (st[13] != null ? st[13] * 3.28084 : undefined)),
+    gs: st[9] != null ? st[9] * 1.94384 : undefined,
+    track: st[10], baro_rate: st[11] != null ? st[11] * 196.85 : undefined,
+  }));
+}
 
 /* ---------- pure logic (also used by tests) ---------- */
 
@@ -82,7 +96,7 @@ function dueAlerts(planes, seen, cooldownMin, now) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky };
 }
 
 /* ---------- browser app ---------- */
@@ -132,7 +146,7 @@ if (typeof window !== "undefined") (function app() {
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
   $("saveBtn").onclick = () => {
     readForm(); $("saved").textContent = "Saved"; setTimeout(() => ($("saved").textContent = ""), 1500);
-    draw(); if (timer) poll();
+    draw(); if (running) poll().then(schedule);
   };
   $("locBtn").onclick = () => {
     if (!navigator.geolocation) return alert("Location isn't available in this browser.");
@@ -187,25 +201,70 @@ if (typeof window !== "undefined") (function app() {
 
   /* data */
   async function fetchJSON(url) {
-    const r = await fetch(url, { cache: "no-store" });
+    let r;
+    try {
+      r = await fetch(url, { cache: "no-store", referrerPolicy: "no-referrer", credentials: "omit" });
+    } catch (e) {
+      throw new Error("blocked by browser (no CORS)");
+    }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   }
+  async function fetchFrom(name) {
+    const lat = settings.lat, lon = settings.lon;
+    if (name === "opensky") {
+      const dLat = settings.viewNm / 60, dLon = dLat / Math.cos(lat * Math.PI / 180);
+      const q = `lamin=${(lat - dLat).toFixed(3)}&lomin=${(lon - dLon).toFixed(3)}&lamax=${(lat + dLat).toFixed(3)}&lomax=${(lon + dLon).toFixed(3)}`;
+      return fromOpenSky(await fetchJSON(`https://opensky-network.org/api/states/all?${q}`));
+    }
+    const r = Math.min(250, Math.ceil(Math.max(settings.viewNm, settings.radiusNm)) + 1);
+    const d = await fetchJSON(SOURCES[name](lat.toFixed(4), lon.toFixed(4), r));
+    return d.ac || d.aircraft || [];
+  }
+  let workingSource = localStorage.getItem("overhead.workingSource");
+  let activeSource = null;
   async function fetchAircraft() {
     if (settings.source === "local") {
+      activeSource = "local";
       const d = await fetchJSON(settings.localUrl);
-      return d.aircraft || [];
+      return d.aircraft || d.ac || [];
     }
-    const names = settings.source === "auto" ? Object.keys(SOURCES) : [settings.source];
-    const r = Math.min(250, Math.ceil(Math.max(settings.viewNm, settings.radiusNm)) + 1);
-    let lastErr;
+    let names = settings.source === "auto" ? Object.keys(SOURCES) : [settings.source];
+    if (settings.source === "auto" && workingSource && names.includes(workingSource)) {
+      names = [workingSource, ...names.filter(n => n !== workingSource)];
+    }
+    const errors = [];
     for (const n of names) {
       try {
-        const d = await fetchJSON(SOURCES[n](settings.lat.toFixed(4), settings.lon.toFixed(4), r));
-        return d.ac || d.aircraft || [];
-      } catch (e) { lastErr = e; }
+        const ac = await fetchFrom(n);
+        activeSource = n;
+        if (workingSource !== n) { workingSource = n; localStorage.setItem("overhead.workingSource", n); }
+        return ac;
+      } catch (e) { errors.push(`${n}: ${e.message}`); }
     }
-    throw lastErr;
+    activeSource = null;
+    throw new Error(errors.join(" · "));
+  }
+  // Feeds like OpenSky don't include aircraft type: look it up (best effort, cached).
+  const typeCache = JSON.parse(localStorage.getItem("overhead.types") || "{}");
+  async function enrich(ac) {
+    if (ac.t || !ac.hex) return;
+    const hex = ac.hex.toLowerCase();
+    if (!(hex in typeCache)) {
+      try {
+        const d = await fetchJSON(`https://hexdb.io/api/v1/aircraft/${hex}`);
+        typeCache[hex] = { t: d.ICAOTypeCode, desc: [d.Manufacturer, d.Type].filter(Boolean).join(" "), r: d.Registration, ownOp: d.RegisteredOwners };
+      } catch { typeCache[hex] = null; }
+      localStorage.setItem("overhead.types", JSON.stringify(typeCache));
+    }
+    if (typeCache[hex]) for (const [k, v] of Object.entries(typeCache[hex])) if (v && !ac[k]) ac[k] = v;
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (!running) return;
+    timer = setTimeout(async () => { await poll(); schedule(); },
+      activeSource === "opensky" ? OPENSKY_POLL_MS : POLL_MS);
   }
 
   async function poll() {
@@ -217,6 +276,7 @@ if (typeof window !== "undefined") (function app() {
       const due = dueAlerts(planes, seen, settings.cooldownMin, Date.now());
       localStorage.setItem("overhead.seen", JSON.stringify(seen));
       for (const p of due) {
+        await enrich(p.ac);
         const d = describe(p);
         history.unshift({ t: Date.now(), title: d.title, body: d.body, link: d.link });
         sendAlert(d);
@@ -224,7 +284,7 @@ if (typeof window !== "undefined") (function app() {
       history = history.slice(0, 100);
       localStorage.setItem("overhead.history", JSON.stringify(history));
       const n = planes.filter(p => p.overhead).length;
-      setStatus(`Live · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`, "live");
+      setStatus(`Live via ${activeSource} · ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`, "live");
       $("count").textContent = `${planes.length} within ${settings.viewNm} nm${n ? ` · ${n} overhead` : ""}`;
     } catch (e) {
       setStatus("Can't reach flight data: " + e.message, "err");
@@ -232,21 +292,23 @@ if (typeof window !== "undefined") (function app() {
     renderList(); renderLog(); draw();
   }
 
+  let running = false;
   $("startBtn").onclick = async () => {
-    if (timer) {
-      clearInterval(timer); timer = null;
+    if (running) {
+      running = false; clearTimeout(timer);
       $("startBtn").textContent = "Start watching"; setStatus("Paused");
       if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
       return;
     }
     readForm();
+    running = true;
     $("startBtn").textContent = "Stop";
-    poll(); timer = setInterval(poll, POLL_MS);
+    await poll(); schedule();
     try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
   };
   document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState === "visible" && timer) {
-      poll();
+    if (document.visibilityState === "visible" && running) {
+      await poll(); schedule();
       try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
     }
   });
