@@ -124,11 +124,31 @@ function nearbyNavaids(list, lat, lon, maxNm) {
       dist: distanceNm(lat, lon, n[2], n[3]), brg: bearingDeg(lat, lon, n[2], n[3]) }))
     .filter(n => n.dist <= maxNm);
 }
+/**
+ * Evenly spaced breadcrumb dots (one per `stepMs`) along a position history
+ * [{t, lat, lon}] sorted by time, interpolating between reported positions.
+ * Excludes the newest point (the aircraft icon sits there).
+ */
+function trailDots(list, now, keepMs, stepMs = 1000) {
+  if (list.length < 2) return [];
+  const newest = list[list.length - 1].t;
+  const start = Math.max(list[0].t, now - keepMs);
+  const dots = [];
+  let i = 0;
+  for (let t = newest - stepMs; t >= start; t -= stepMs) {
+    while (i < list.length - 2 && list[list.length - 2 - i].t > t) i++;
+    const b = list[list.length - 1 - i], a = list[list.length - 2 - i];
+    if (!a || a.t > t) break;
+    const f = b.t === a.t ? 1 : (t - a.t) / (b.t - a.t);
+    dots.push({ t, lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f });
+  }
+  return dots;
+}
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compass = deg => COMPASS[Math.round(deg / 45) % 8];
 
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots };
 }
 
 /* ---------- browser app ---------- */
@@ -152,8 +172,9 @@ if (typeof window !== "undefined") (function app() {
       trails.set(key, list);
     }
     for (const [k, list] of trails) {
-      while (list.length && now - list[0].t > keep) list.shift();
-      if (!list.length) trails.delete(k);
+      // keep one point older than the window so the oldest dots can be interpolated
+      while (list.length > 1 && now - list[1].t > keep) list.shift();
+      if (now - list[list.length - 1].t > keep) trails.delete(k);
     }
   }
   let airports = [];
@@ -468,13 +489,22 @@ if (typeof window !== "undefined") (function app() {
       const overheadHex = new Set(planes.filter(p => p.overhead).map(p => p.ac.hex));
       for (const [hex, list] of trails) {
         g.fillStyle = overheadHex.has(hex) ? col("--warn") : col("--text");
-        for (const pt of list.slice(0, -1)) {
-          const age = now - pt.t; if (age > keep) continue;
+        // Sample the path finely, then keep one dot every DOT_GAP pixels so dots are evenly spaced.
+        const DOT_GAP = 14, newest = list[list.length - 1];
+        const toXY = pt => {
           const d = distanceNm(settings.lat, settings.lon, pt.lat, pt.lon);
-          if (d > settings.viewNm) continue;
           const rr = (d / settings.viewNm) * R, a = (bearingDeg(settings.lat, settings.lon, pt.lat, pt.lon) - 90) * Math.PI / 180;
-          g.globalAlpha = 0.25 + 0.6 * (1 - age / keep);
-          g.beginPath(); g.arc(C + rr * Math.cos(a), C + rr * Math.sin(a), 4, 0, 2 * Math.PI); g.fill();
+          return { x: C + rr * Math.cos(a), y: C + rr * Math.sin(a), d };
+        };
+        let prev = toXY(newest), travelled = 0;
+        for (const pt of trailDots(list, now, keep, 100)) {
+          const p2 = toXY(pt);
+          travelled += Math.hypot(p2.x - prev.x, p2.y - prev.y); prev = p2;
+          if (travelled < DOT_GAP) continue;
+          travelled -= DOT_GAP;
+          if (p2.d > settings.viewNm) continue;
+          g.globalAlpha = 0.25 + 0.6 * (1 - (now - pt.t) / keep);
+          g.beginPath(); g.arc(p2.x, p2.y, 3.5, 0, 2 * Math.PI); g.fill();
         }
       }
       g.globalAlpha = 1;
