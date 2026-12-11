@@ -22,6 +22,10 @@
   body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   main { max-width: 760px; margin: 0 auto; padding: 16px; }
   #photoPane .ph { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 10px; background: var(--bg); display: block; }
+  #photoPane .phwrap { position: relative; display: block; }
+  #photoPane .notactual { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: rgba(180, 20, 20, 0.88);
+    color: #fff; font-weight: 800; font-size: 13px; letter-spacing: .4px; text-align: center; border-radius: 0 0 10px 10px; }
+  #photoPane .notactual small { font-weight: 500; letter-spacing: 0; }
   #photoPane .reg { font-size: 26px; font-weight: 800; margin-top: 10px; }
   #photoPane .credit { font-size: 12px; color: var(--muted); margin-top: 4px; }
   #photoPane .credit a { color: var(--muted); }

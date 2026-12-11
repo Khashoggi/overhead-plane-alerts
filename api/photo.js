@@ -1,5 +1,5 @@
 // Aircraft photo lookup via Planespotters.net's public photo API (relayed for CORS).
-// GET /api/photo?hex=a1b2c3&reg=N12345  ->  Planespotters response {"photos":[...]}
+// GET /api/photo?hex=a1b2c3&reg=N12345[&src=airportdata]  ->  upstream JSON (Planespotters or Airport-Data.com)
 const cache = new Map();
 
 module.exports = async (req, res) => {
@@ -8,11 +8,15 @@ module.exports = async (req, res) => {
   const reg = String((req.query || {}).reg || "").toUpperCase();
   if (!/^[0-9a-f]{6}$/.test(hex)) return res.status(400).json({ error: "need hex" });
   if (reg && !/^[A-Z0-9-]{1,10}$/.test(reg)) return res.status(400).json({ error: "bad reg" });
-  const key = hex + reg;
+  const key = String((req.query || {}).src || "") + hex + reg;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.t < 3600e3) return res.status(200).json(hit.body);
+  const src = String((req.query || {}).src || "planespotters");
+  const upstream = src === "airportdata"
+    ? `https://airport-data.com/api/ac_thumb.json?m=${hex.toUpperCase()}&n=1${reg ? `&r=${reg}` : ""}`
+    : `https://api.planespotters.net/pub/photos/hex/${hex}${reg ? `?reg=${reg}` : ""}`;
   try {
-    const r = await fetch(`https://api.planespotters.net/pub/photos/hex/${hex}${reg ? `?reg=${reg}` : ""}`, {
+    const r = await fetch(upstream, {
       headers: { "user-agent": "overhead-plane-alerts-relay/1.0" },
       signal: AbortSignal.timeout(8000),
     });

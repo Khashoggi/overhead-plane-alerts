@@ -279,8 +279,12 @@ class RelayHandler(SimpleHTTPRequestHandler):
         reg = q.get("reg", [""])[0].upper()
         if not re.fullmatch(r"[0-9a-f]{6}", hex_) or (reg and not re.fullmatch(r"[A-Z0-9-]{1,10}", reg)):
             return self._json(400, {"error": "need hex"})
+        if q.get("src", [""])[0] == "airportdata":
+            upstream = f"https://airport-data.com/api/ac_thumb.json?m={hex_.upper()}&n=1" + (f"&r={reg}" if reg else "")
+        else:
+            upstream = f"https://api.planespotters.net/pub/photos/hex/{hex_}" + (f"?reg={reg}" if reg else "")
         try:
-            data = http_get_json(f"https://api.planespotters.net/pub/photos/hex/{hex_}" + (f"?reg={reg}" if reg else ""))
+            data = http_get_json(upstream)
         except Exception as e:
             return self._json(502, {"error": str(e)})
         self._json(200, data)

@@ -481,23 +481,50 @@ if (typeof window !== "undefined") (function app() {
   // Right-side pane: photo of the closest aircraft currently overhead (Planespotters.net).
   const photoCache = new Map(); // hex -> photo object, or null if none
   let photoShownFor = null;
+  // Photo sources, in order: Planespotters.net, Airport-Data.com (both by hex/registration),
+  // then a Wikipedia photo of the same aircraft type, flagged as not the actual aircraft.
+  async function tryJSON(urls) {
+    for (const u of urls) { try { return await fetchJSON(u); } catch {} }
+    throw new Error("unreachable");
+  }
   async function fetchPhoto(ac) {
     const hex = (ac.hex || "").toLowerCase();
     if (photoCache.has(hex)) return photoCache.get(hex);
-    const q = `hex=${encodeURIComponent(hex)}&reg=${encodeURIComponent(ac.r || "")}`;
-    const urls = [
-      `https://api.planespotters.net/pub/photos/hex/${encodeURIComponent(hex)}${ac.r ? `?reg=${encodeURIComponent(ac.r)}` : ""}`,
-      ...(relayBase() ? [`${relayBase()}/api/photo?${q}`] : []),
-    ];
-    for (const u of urls) {
-      try {
-        const d = await fetchJSON(u);
-        const ph = (d.photos || [])[0] || null;
-        photoCache.set(hex, ph);
-        return ph;
-      } catch {}
-    }
-    return undefined; // couldn't reach any source; try again next time
+    const reg = encodeURIComponent(ac.r || "");
+    const relay = relayBase() ? `${relayBase()}/api/photo?hex=${encodeURIComponent(hex)}&reg=${reg}` : null;
+    let reached = false, ph = null;
+    try {
+      const d = await tryJSON([`https://api.planespotters.net/pub/photos/hex/${encodeURIComponent(hex)}${ac.r ? `?reg=${reg}` : ""}`, relay].filter(Boolean));
+      reached = true;
+      const p = (d.photos || [])[0];
+      if (p) ph = { src: (p.thumbnail_large || p.thumbnail).src, link: p.link, credit: `© ${p.photographer}`, site: "Planespotters.net" };
+    } catch {}
+    if (!ph) try {
+      const d = await tryJSON([`https://airport-data.com/api/ac_thumb.json?m=${hex.toUpperCase()}&n=1${ac.r ? `&r=${reg}` : ""}`,
+                               relay && relay + "&src=airportdata"].filter(Boolean));
+      reached = true;
+      const p = (d.data || [])[0];
+      if (p && p.image) ph = { src: p.image.replace("/thumbnails/", "/"), thumb: p.image, link: p.link, credit: `© ${p.photographer}`, site: "Airport-Data.com" };
+    } catch {}
+    if (!ph) ph = await typePhoto(ac);
+    if (ph || reached) photoCache.set(hex, ph);
+    return ph || (reached ? null : undefined);
+  }
+  const typePhotoCache = new Map();
+  async function typePhoto(ac) {
+    const name = (TYPE_NAMES[ac.t] || (ac.desc ? titleCase(ac.desc) : "")).split(" / ")[0];
+    if (!name) return null;
+    if (typePhotoCache.has(name)) return typePhotoCache.get(name);
+    let ph = null;
+    try {
+      const q = encodeURIComponent(`${name} aircraft`);
+      const d = await fetchJSON(`https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${q}` +
+        `&gsrlimit=1&prop=pageimages|info&piprop=thumbnail&pithumbsize=800&inprop=url`);
+      const page = Object.values((d.query || {}).pages || {})[0];
+      if (page && page.thumbnail) ph = { src: page.thumbnail.source, link: page.fullurl, credit: `${name} (example photo)`, site: "Wikipedia", generic: true };
+    } catch {}
+    typePhotoCache.set(name, ph);
+    return ph;
   }
   async function renderPhoto() {
     const box = $("photoBody");
@@ -518,8 +545,10 @@ if (typeof window !== "undefined") (function app() {
     box.innerHTML = `<div class="noimg">Loading photo…</div><div class="info">${info}</div>`;
     const ph = await fetchPhoto(p.ac);
     if (photoShownFor !== hex) return;
-    const img = ph ? `<a href="${esc(ph.link)}" target="_blank" rel="noopener"><img class="ph" src="${esc((ph.thumbnail_large || ph.thumbnail).src)}" alt="Photo of ${esc(p.ac.r || d.callsign)}"></a>
-      <div class="credit">© ${esc(ph.photographer)} · <a href="${esc(ph.link)}" target="_blank" rel="noopener">Planespotters.net</a></div>`
+    const img = ph ? `<a class="phwrap" href="${esc(ph.link)}" target="_blank" rel="noopener"><img class="ph" src="${esc(ph.src)}"
+        ${ph.thumb ? `onerror="this.onerror=null;this.src='${esc(ph.thumb)}'"` : ""} alt="${ph.generic ? "Example photo of the same type" : "Photo of " + esc(p.ac.r || d.callsign)}">
+        ${ph.generic ? `<div class="notactual">NOT ACTUAL AIRCRAFT ${esc(p.ac.r || d.callsign)}<br><small>Same type, different plane</small></div>` : ""}</a>
+      <div class="credit">${esc(ph.credit)} · <a href="${esc(ph.link)}" target="_blank" rel="noopener">${esc(ph.site)}</a></div>`
       : `<div class="noimg">${ph === null ? "No photo of this aircraft yet." : "Couldn't load photo."}</div>`;
     box.innerHTML = img + `<div class="info">${info}</div>`;
   }

@@ -65,8 +65,9 @@ refreshes every 3 seconds instead of 10.
 ## Overhead-now photo
 The "Overhead now" pane (right side on wide screens, under the radar on a phone) shows a
 photo of the closest aircraft currently overhead, looked up by its ICAO hex code and
-registration through Planespotters.net's public photo API, with the photographer credited
-and linked. The relay (`api/photo.js` on Vercel, or `/api/photo` from `scanner --serve`) is used if direct requests are blocked.
+registration through Planespotters.net's public photo API, then Airport-Data.com's photo API,
+with the photographer credited and linked. If neither has the plane, it shows a Wikipedia photo of
+the same aircraft type with a red NOT ACTUAL AIRCRAFT banner. The relay (`api/photo.js` on Vercel, or `/api/photo` from `scanner --serve`) is used if direct requests are blocked.
 
 ## Tap a target
 Tap a plane on the radar (or a row in the list) to show its photo and details in the
