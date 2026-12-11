@@ -102,3 +102,9 @@ Switch it off in Settings.
 A rotating green sweep beam (5 s per turn) runs over the radar. Switch it off in Settings.
 It only runs while you're watching, briefly lights up each plane as the beam passes it,
 and starts off by default if your device has "Reduce Motion" turned on.
+
+## Weather layer
+Rain and snow radar from RainViewer's free public API (no key) is drawn over the map,
+refreshed every 10 minutes, with the radar time shown under the display. RainViewer's
+free tiles stop at zoom level 7, so the weather is coarse (about 0.3 nm per pixel) at
+close radar ranges. Toggle it in Settings.

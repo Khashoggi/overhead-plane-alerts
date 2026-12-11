@@ -4,7 +4,7 @@
 const DEFAULTS = {
   lat: null, lon: null,
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30, trails: true, trailSec: 15,
-  approach: true, approachSec: 60, mapUnderlay: true,
+  approach: true, approachSec: 60, mapUnderlay: true, weather: true,
   sweep: !(typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches),
   alertEmergency: true, alertMilitary: true, alertHeli: true, watchlist: "",
   source: "auto", localUrl: "", relayUrl: "", ntfy: "",
@@ -256,7 +256,7 @@ if (typeof window !== "undefined") (function app() {
     $("alertEmergency").checked = settings.alertEmergency !== false; $("alertMilitary").checked = settings.alertMilitary !== false;
     $("alertHeli").checked = settings.alertHeli !== false; $("watchlist").value = settings.watchlist || "";
     $("approach").checked = settings.approach !== false; $("approachSec").value = settings.approachSec ?? DEFAULTS.approachSec;
-    $("mapUnderlay").checked = settings.mapUnderlay !== false; $("sweep_on").checked = settings.sweep !== false;
+    $("mapUnderlay").checked = settings.mapUnderlay !== false; $("weather").checked = settings.weather !== false; $("sweep_on").checked = settings.sweep !== false;
     $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
@@ -270,7 +270,7 @@ if (typeof window !== "undefined") (function app() {
       alertEmergency: $("alertEmergency").checked, alertMilitary: $("alertMilitary").checked,
       alertHeli: $("alertHeli").checked, watchlist: $("watchlist").value.trim(),
       approach: $("approach").checked, approachSec: Math.max(10, num("approachSec", DEFAULTS.approachSec)),
-      mapUnderlay: $("mapUnderlay").checked, sweep: $("sweep_on").checked,
+      mapUnderlay: $("mapUnderlay").checked, weather: $("weather").checked, sweep: $("sweep_on").checked,
       trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
       source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
     };
@@ -280,6 +280,7 @@ if (typeof window !== "undefined") (function app() {
   if (settings.lat == null) $("settingsBox").open = true;
 
   $("sweep_on").onchange = () => { readForm(); startSweep(); };
+  $("weather").onchange = () => { readForm(); draw(); };
   $("mapUnderlay").onchange = () => { readForm(); draw(); };
   $("trails").onchange = () => { readForm(); draw(); if (running) schedule(); };
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
@@ -693,31 +694,66 @@ if (typeof window !== "undefined") (function app() {
     }
     return img.complete && img.naturalWidth ? img : null;
   }
-  function drawMap(g, C, R) {
+  // Draw slippy-map tiles (z/x/y, tileSize px each) centred on your location, clipped to the radar circle.
+  function drawTiles(g, C, R, z, tileSize, alpha, getImg) {
     const lat = settings.lat, lon = settings.lon;
     const pxPerNm = R / settings.viewNm;
-    const nmPerTilePxZ0 = 156543.03392 * Math.cos(lat * Math.PI / 180) / 1852;   // at zoom 0
-    // pick the zoom where a tile pixel is ~1-1.4 canvas pixels (service max zoom 16)
-    let z = Math.ceil(Math.log2(nmPerTilePxZ0 * pxPerNm));
-    if (nmPerTilePxZ0 / 2 ** z * pxPerNm > 1.4) z++;     // only go finer when tiles would be blown up a lot
-    z = Math.max(3, Math.min(16, z));
-    const k = nmPerTilePxZ0 / 2 ** z * pxPerNm;      // canvas px per tile px
-    const n = 256 * 2 ** z;
-    const wx = (lon + 180) / 360 * n;
+    const nmPerPxZ0 = 156543.03392 * Math.cos(lat * Math.PI / 180) / 1852;    // nm per 256-px-tile pixel at zoom 0
+    const k = nmPerPxZ0 * 256 / tileSize / 2 ** z * pxPerNm;                   // canvas px per tile px
+    const n = tileSize * 2 ** z;
+    const wpx = (lon + 180) / 360 * n;
     const sl = Math.sin(lat * Math.PI / 180);
-    const wy = (0.5 - Math.log((1 + sl) / (1 - sl)) / (4 * Math.PI)) * n;
+    const wpy = (0.5 - Math.log((1 + sl) / (1 - sl)) / (4 * Math.PI)) * n;
     const half = C / k;
     g.save();
     g.beginPath(); g.arc(C, C, R, 0, 2 * Math.PI); g.clip();
-    g.globalAlpha = 0.55;
-    for (let tx = Math.floor((wx - half) / 256); tx <= Math.floor((wx + half) / 256); tx++) {
-      for (let ty = Math.floor((wy - half) / 256); ty <= Math.floor((wy + half) / 256); ty++) {
+    g.globalAlpha = alpha; g.imageSmoothingQuality = "high";
+    for (let tx = Math.floor((wpx - half) / tileSize); tx <= Math.floor((wpx + half) / tileSize); tx++) {
+      for (let ty = Math.floor((wpy - half) / tileSize); ty <= Math.floor((wpy + half) / tileSize); ty++) {
         if (ty < 0 || ty >= 2 ** z) continue;
-        const img = tileImg(z, ((tx % 2 ** z) + 2 ** z) % 2 ** z, ty);
-        if (img) g.drawImage(img, C + (tx * 256 - wx) * k, C + (ty * 256 - wy) * k, 256 * k + 0.5, 256 * k + 0.5);
+        const img = getImg(z, ((tx % 2 ** z) + 2 ** z) % 2 ** z, ty);
+        if (img) g.drawImage(img, C + (tx * tileSize - wpx) * k, C + (ty * tileSize - wpy) * k, tileSize * k + 0.5, tileSize * k + 0.5);
       }
     }
     g.restore();
+  }
+  function drawMap(g, C, R) {
+    const pxPerNm = R / settings.viewNm;
+    const nmPerTilePxZ0 = 156543.03392 * Math.cos(settings.lat * Math.PI / 180) / 1852;
+    // pick the zoom where a tile pixel is ~1-1.4 canvas pixels (service max zoom 16)
+    let z = Math.ceil(Math.log2(nmPerTilePxZ0 * pxPerNm));
+    if (nmPerTilePxZ0 / 2 ** z * pxPerNm > 1.4) z++;
+    z = Math.max(3, Math.min(16, z));
+    drawTiles(g, C, R, z, 256, 0.55, tileImg);
+  }
+
+  // Weather layer: RainViewer precipitation radar (free, no key; max zoom 7, refreshed every 10 min).
+  let wx = { host: null, path: null, time: 0, fetched: 0 };
+  const wxCache = new Map();
+  async function refreshWeather() {
+    if (settings.weather === false || Date.now() - wx.fetched < 5 * 60000) return;
+    wx.fetched = Date.now();
+    try {
+      const d = await fetchJSON("https://api.rainviewer.com/public/weather-maps.json");
+      const last = ((d.radar || {}).past || []).slice(-1)[0];
+      if (last && last.path !== wx.path) { wx = { host: d.host, path: last.path, time: last.time, fetched: wx.fetched }; wxCache.clear(); draw(); }
+    } catch { wx.fetched = Date.now() - 4 * 60000; }   // retry in about a minute
+  }
+  function wxImg(z, x, y) {
+    const key = `${wx.path}/${z}/${x}/${y}`;
+    let img = wxCache.get(key);
+    if (!img) {
+      img = new Image();
+      img.referrerPolicy = "no-referrer";
+      img.onload = () => draw();
+      img.src = `${wx.host}${wx.path}/512/${z}/${x}/${y}/2/1_1.png`;   // 512 px, Universal Blue, smoothed, snow
+      wxCache.set(key, img);
+    }
+    return img.complete && img.naturalWidth ? img : null;
+  }
+  function drawWeather(g, C, R) {
+    if (!wx.path) return;
+    drawTiles(g, C, R, 7, 512, 0.7, wxImg);
   }
 
   // Radar sweep: a rotating beam on its own overlay canvas, so the radar itself isn't redrawn every frame.
@@ -767,6 +803,10 @@ if (typeof window !== "undefined") (function app() {
     const col = n => css.getPropertyValue(n).trim();
     g.clearRect(0, 0, W, W);
     if (settings.mapUnderlay !== false && settings.lat != null) drawMap(g, C, R);
+    const showWx = settings.weather !== false && settings.lat != null;
+    if (showWx) { refreshWeather(); drawWeather(g, C, R); }
+    $("wxCredit").hidden = !(showWx && wx.path);
+    if (showWx && wx.path) $("wxTime").textContent = new Date(wx.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     $("mapCredit").hidden = !(settings.mapUnderlay !== false && settings.lat != null);
     g.strokeStyle = col("--line"); g.lineWidth = 2; g.fillStyle = col("--muted"); g.font = "24px -apple-system, sans-serif";
     for (let i = 1; i <= 4; i++) { g.beginPath(); g.arc(C, C, (R * i) / 4, 0, 2 * Math.PI); g.stroke(); }
