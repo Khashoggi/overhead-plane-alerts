@@ -30,3 +30,18 @@ something hard to guess, since topics on ntfy.sh are public). Options:
 `--radius-nm`, `--max-altitude-ft`, `--cooldown-minutes`, `--poll-seconds`,
 `--source auto|adsb.lol|airplanes.live|local`, `--local-url`, `--config config.json`,
 `--once -v` (single test poll).
+
+## Fixing "blocked by browser" / HTTP 403: use a relay
+The public feeds don't let web pages fetch from them directly, so the app needs a relay
+that fetches flight data server-side. Pick one:
+
+**A. Free cloud relay (Deno Deploy): works anywhere, phone notifications from the app**
+1. Sign in at https://dash.deno.com with GitHub → New Project → pick this repo.
+2. Entrypoint: `relay/main.ts`. Deploy. You get a URL like `https://overhead-xxxx.deno.dev`.
+3. In the app: Settings → Relay URL → paste that URL → Save.
+(Optional: set env var `ALLOWED_ORIGIN=https://khashoggi.github.io` so only your app can use it.)
+
+**B. Your own always-on computer (Mac, Raspberry Pi)**
+    python3 scanner/plane_notifier.py --serve 8080 --lat YOUR_LAT --lon YOUR_LON --ntfy-topic YOUR_TOPIC
+This sends ntfy push alerts 24/7 and serves the app at `http://<computer-name>.local:8080/`
+on your Wi-Fi, where it uses the relay automatically.

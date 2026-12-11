@@ -4,7 +4,7 @@
 const DEFAULTS = {
   lat: null, lon: null,
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30,
-  source: "auto", localUrl: "", ntfy: "",
+  source: "auto", localUrl: "", relayUrl: "", ntfy: "",
 };
 // Public feeds in the order "Automatic" tries them. The first that answers is remembered.
 const SOURCES = {
@@ -127,7 +127,7 @@ if (typeof window !== "undefined") (function app() {
     $("lat").value = settings.lat ?? ""; $("lon").value = settings.lon ?? "";
     $("radius").value = settings.radiusNm; $("maxAlt").value = settings.maxAltFt;
     $("viewR").value = settings.viewNm; $("cooldown").value = settings.cooldownMin;
-    $("source").value = settings.source; $("localUrl").value = settings.localUrl;
+    $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
   }
   function readForm() {
@@ -136,7 +136,7 @@ if (typeof window !== "undefined") (function app() {
       lat: num("lat", null), lon: num("lon", null),
       radiusNm: num("radius", DEFAULTS.radiusNm), maxAltFt: num("maxAlt", DEFAULTS.maxAltFt),
       viewNm: num("viewR", DEFAULTS.viewNm), cooldownMin: num("cooldown", DEFAULTS.cooldownMin),
-      source: $("source").value, localUrl: $("localUrl").value.trim(), ntfy: $("ntfy").value.trim(),
+      source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
     };
     localStorage.setItem("overhead.settings", JSON.stringify(settings));
   }
@@ -207,11 +207,24 @@ if (typeof window !== "undefined") (function app() {
     } catch (e) {
       throw new Error("blocked by browser (no CORS)");
     }
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) {
+      let msg = `HTTP ${r.status}`;
+      try { const j = await r.json(); if (j.error) msg += ` (${j.error})`; } catch {}
+      throw new Error(msg);
+    }
     return r.json();
   }
+  // A relay (scanner --serve on your computer, or the Deno Deploy relay) fetches feeds server-side.
+  const servedByRelay = !/github\.io$/.test(location.hostname) && location.protocol.startsWith("http");
+  const relayBase = () => (settings.relayUrl || (servedByRelay ? location.origin : "")).replace(/\/$/, "");
   async function fetchFrom(name) {
     const lat = settings.lat, lon = settings.lon;
+    if (name === "relay") {
+      if (!relayBase()) throw new Error("no relay URL set");
+      const r = Math.min(50, Math.ceil(Math.max(settings.viewNm, settings.radiusNm)) + 1);
+      const d = await fetchJSON(`${relayBase()}/api/aircraft?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&r=${r}`);
+      return d.ac || [];
+    }
     if (name === "opensky") {
       const dLat = settings.viewNm / 60, dLon = dLat / Math.cos(lat * Math.PI / 180);
       const q = `lamin=${(lat - dLat).toFixed(3)}&lomin=${(lon - dLon).toFixed(3)}&lamax=${(lat + dLat).toFixed(3)}&lomax=${(lon + dLon).toFixed(3)}`;
@@ -229,7 +242,8 @@ if (typeof window !== "undefined") (function app() {
       const d = await fetchJSON(settings.localUrl);
       return d.aircraft || d.ac || [];
     }
-    let names = settings.source === "auto" ? Object.keys(SOURCES) : [settings.source];
+    let names = settings.source === "auto"
+      ? [...(relayBase() ? ["relay"] : []), ...Object.keys(SOURCES)] : [settings.source];
     if (settings.source === "auto" && workingSource && names.includes(workingSource)) {
       names = [workingSource, ...names.filter(n => n !== workingSource)];
     }

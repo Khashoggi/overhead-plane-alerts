@@ -18,10 +18,14 @@ Usage:
 import argparse
 import json
 import math
+import os
 import sys
+import threading
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 DEFAULTS = {
     "lat": None,
@@ -40,6 +44,7 @@ DEFAULTS = {
 PUBLIC_SOURCES = {
     "adsb.lol": "https://api.adsb.lol/v2/point/{lat}/{lon}/{r}",
     "airplanes.live": "https://api.airplanes.live/v2/point/{lat}/{lon}/{r}",
+    "adsb.fi": "https://opendata.adsb.fi/api/v2/lat/{lat}/lon/{lon}/dist/{r}",
 }
 
 USER_AGENT = "overhead-plane-notifier/1.0"
@@ -63,26 +68,27 @@ def distance_nm(lat1, lon1, lat2, lon2):
     return 2 * r_nm * math.asin(math.sqrt(a))
 
 
-def fetch_aircraft(cfg):
-    """Return a list of aircraft dicts (readsb JSON format)."""
-    src = cfg["source"]
-    if src == "local":
-        data = http_get_json(cfg["local_url"])
-        return data.get("aircraft", [])
-
-    names = list(PUBLIC_SOURCES) if src == "auto" else [src]
-    # Query a little wider than the alert radius so distance math is done locally.
-    query_r = max(1, math.ceil(cfg["radius_nm"]) + 1)
-    last_err = None
+def fetch_point(lat, lon, r_nm, source="auto"):
+    """Fetch aircraft within r_nm of a point from public feeds. Returns (aircraft, source_name)."""
+    names = list(PUBLIC_SOURCES) if source in ("auto", "local") else [source]
+    errors = []
     for name in names:
-        url = PUBLIC_SOURCES[name].format(lat=cfg["lat"], lon=cfg["lon"], r=query_r)
+        url = PUBLIC_SOURCES[name].format(lat=round(lat, 4), lon=round(lon, 4), r=int(r_nm))
         try:
             data = http_get_json(url)
-            return data.get("ac") or data.get("aircraft") or []
+            return data.get("ac") or data.get("aircraft") or [], name
         except Exception as e:  # try the next source
-            last_err = e
-            log(f"{name} failed: {e}")
-    raise RuntimeError(f"all sources failed: {last_err}")
+            errors.append(f"{name}: {e}")
+    raise RuntimeError("all sources failed: " + "; ".join(errors))
+
+
+def fetch_aircraft(cfg):
+    """Return a list of aircraft dicts (readsb JSON format)."""
+    if cfg["source"] == "local":
+        data = http_get_json(cfg["local_url"])
+        return data.get("aircraft", [])
+    # Query a little wider than the alert radius so distance math is done locally.
+    return fetch_point(cfg["lat"], cfg["lon"], max(1, math.ceil(cfg["radius_nm"]) + 1), cfg["source"])[0]
 
 
 def describe(ac, dist):
@@ -196,7 +202,80 @@ def run(cfg, once=False, verbose=False):
         time.sleep(cfg["poll_seconds"])
 
 
-def load_config(args):
+WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+class RelayHandler(SimpleHTTPRequestHandler):
+    """Serves the web app and /api/aircraft?lat=&lon=&r= (flight data with CORS allowed)."""
+    cfg = None
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=WEB_DIR, **kw)
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def end_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        super().end_headers()
+
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        if url.path.rstrip("/") != "/api/aircraft":
+            if url.path.startswith("/scanner"):
+                return self.send_error(404)
+            return super().do_GET()
+        q = urllib.parse.parse_qs(url.query)
+        try:
+            lat, lon = float(q["lat"][0]), float(q["lon"][0])
+            r = min(50, max(1, math.ceil(float(q.get("r", ["10"])[0]))))
+        except (KeyError, ValueError):
+            return self._json(400, {"error": "need lat, lon, r"})
+        key = (round(lat, 2), round(lon, 2), r)
+        with _cache_lock:
+            hit = _cache.get(key)
+        if hit and time.time() - hit[0] < 5:
+            body = hit[1]
+        else:
+            try:
+                if self.cfg["source"] == "local":
+                    ac, src = http_get_json(self.cfg["local_url"]).get("aircraft", []), "local"
+                else:
+                    ac, src = fetch_point(lat, lon, r, self.cfg["source"])
+            except Exception as e:
+                return self._json(502, {"error": str(e)})
+            body = json.dumps({"ac": ac, "source": src}).encode()
+            with _cache_lock:
+                _cache[key] = (time.time(), body)
+        self._send(200, body)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj).encode())
+
+    def _send(self, code, body):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def serve(cfg, port, verbose):
+    RelayHandler.cfg = cfg
+    srv = ThreadingHTTPServer(("0.0.0.0", port), RelayHandler)
+    host = os.uname().nodename if hasattr(os, "uname") else "this-computer"
+    log(f"Relay + web app on http://{host}:{port}/ (use this address on devices on your Wi-Fi)")
+    if cfg["lat"] is not None and cfg["lon"] is not None:
+        threading.Thread(target=run, args=(cfg, False, verbose), daemon=True).start()
+    else:
+        log("No --lat/--lon given: serving the app and relay only, no background alerts")
+    srv.serve_forever()
+
+
+def load_config(args, need_location=True):
     cfg = dict(DEFAULTS)
     if args.config:
         with open(args.config) as f:
@@ -206,7 +285,7 @@ def load_config(args):
         v = getattr(args, k)
         if v is not None:
             cfg[k] = v
-    if cfg["lat"] is None or cfg["lon"] is None:
+    if need_location and (cfg["lat"] is None or cfg["lon"] is None):
         sys.exit("Set your location: --lat/--lon or \"lat\"/\"lon\" in config.json")
     if cfg["source"] not in ("auto", "local", *PUBLIC_SOURCES):
         sys.exit(f"Unknown source {cfg['source']!r}")
@@ -227,10 +306,15 @@ def main():
     p.add_argument("--ntfy-topic", dest="ntfy_topic")
     p.add_argument("--ntfy-server", dest="ntfy_server")
     p.add_argument("--once", action="store_true", help="poll once and exit")
+    p.add_argument("--serve", type=int, metavar="PORT",
+                   help="also serve the web app and a flight-data relay on this port (e.g. 8080)")
     p.add_argument("--verbose", "-v", action="store_true")
     args = p.parse_args()
     try:
-        run(load_config(args), once=args.once, verbose=args.verbose)
+        if args.serve:
+            serve(load_config(args, need_location=False), args.serve, args.verbose)
+        else:
+            run(load_config(args), once=args.once, verbose=args.verbose)
     except KeyboardInterrupt:
         pass
 

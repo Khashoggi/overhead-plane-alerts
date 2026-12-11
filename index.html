@@ -94,13 +94,16 @@
       </div>
       <label for="source">Data source</label>
       <select id="source">
-        <option value="auto">Automatic (first feed that works)</option>
+        <option value="auto">Automatic (relay if set, then first feed that works)</option>
+        <option value="relay">Relay only</option>
         <option value="airplanes.live">airplanes.live</option>
         <option value="adsb.lol">adsb.lol</option>
         <option value="adsb.fi">adsb.fi</option>
         <option value="opensky">OpenSky (checks every 4 min)</option>
         <option value="local">My own receiver (readsb/tar1090)</option>
       </select>
+      <label for="relayUrl">Relay URL (fixes "blocked by browser")</label>
+      <input id="relayUrl" placeholder="https://your-relay.deno.dev" autocapitalize="off" autocorrect="off" inputmode="url">
       <div id="localBox" hidden>
         <label for="localUrl">Receiver aircraft.json URL</label>
         <input id="localUrl" placeholder="http://raspberrypi.local/tar1090/data/aircraft.json">
