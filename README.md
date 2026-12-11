@@ -51,3 +51,8 @@ on your Wi-Fi, where it uses the relay automatically.
 Nearby airports are drawn as red diamonds (bigger = larger airport), and the three
 nearest are listed under the radar. Data: `airports.json`, built from the public-domain
 OurAirports dataset (large and medium airports, plus small ones with an ICAO or IATA code).
+
+## Navaids on the radar
+VORs, VOR-DMEs, VORTACs, TACANs, DMEs and NDBs within radar range are drawn in orange
+with chart-style symbols (hexagon = VOR, boxed = with DME, tabs = VORTAC/TACAN,
+dotted ring = NDB, square = DME) and their identifier. Data: `navaids.json`, from OurAirports (public domain).

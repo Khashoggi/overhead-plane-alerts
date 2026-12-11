@@ -114,11 +114,20 @@ function nearbyAirports(list, lat, lon, maxNm) {
     .filter(a => a.dist <= maxNm)
     .sort((a, b) => a.dist - b.dist);
 }
+/** Navaids ([ident, name, lat, lon, type, kHz]) within maxNm. */
+function nearbyNavaids(list, lat, lon, maxNm) {
+  const dLat = maxNm / 60 + 0.1;
+  return list
+    .filter(n => Math.abs(n[2] - lat) <= dLat)
+    .map(n => ({ id: n[0], name: n[1], type: n[4], khz: n[5],
+      dist: distanceNm(lat, lon, n[2], n[3]), brg: bearingDeg(lat, lon, n[2], n[3]) }))
+    .filter(n => n.dist <= maxNm);
+}
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compass = deg => COMPASS[Math.round(deg / 45) % 8];
 
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, setTypeNames, typeLabel };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel };
 }
 
 /* ---------- browser app ---------- */
@@ -131,6 +140,8 @@ if (typeof window !== "undefined") (function app() {
   let planes = [];
   let airports = [];
   fetch("aircraft_types.json").then(r => r.json()).then(t => { setTypeNames(t); renderList(); }).catch(() => {});
+  let navaids = [];
+  fetch("navaids.json").then(r => r.json()).then(n => { navaids = n; draw(); }).catch(() => {});
   fetch("airports.json").then(r => r.json()).then(a => { airports = a; draw(); }).catch(() => {});
   let timer = null, wakeLock = null, swReg = null;
 
@@ -385,6 +396,34 @@ if (typeof window !== "undefined") (function app() {
     g.fillStyle = "rgba(245,184,75,0.10)"; g.strokeStyle = col("--warn");
     g.beginPath(); g.arc(C, C, zr, 0, 2 * Math.PI); g.fill(); g.setLineDash([8, 8]); g.stroke(); g.setLineDash([]);
     g.fillStyle = col("--accent"); g.beginPath(); g.arc(C, C, 9, 0, 2 * Math.PI); g.fill();
+    // navaids (orange, chart-style symbols)
+    const NAV = "#ff8c1a";
+    if (settings.lat != null) for (const n of nearbyNavaids(navaids, settings.lat, settings.lon, settings.viewNm)) {
+      const rr = (n.dist / settings.viewNm) * R, ang = (n.brg - 90) * Math.PI / 180;
+      const x = C + rr * Math.cos(ang), y = C + rr * Math.sin(ang);
+      g.strokeStyle = NAV; g.fillStyle = NAV; g.lineWidth = 3;
+      const hex = r => { g.beginPath(); for (let i = 0; i < 6; i++) { const t = Math.PI / 3 * i; g.lineTo(x + r * Math.cos(t), y + r * Math.sin(t)); } g.closePath(); g.stroke(); };
+      if (n.type === "N" || n.type === "ND") {            // NDB: dot inside dotted ring
+        g.beginPath(); g.arc(x, y, 4, 0, 2 * Math.PI); g.fill();
+        g.setLineDash([3, 4]); g.beginPath(); g.arc(x, y, 12, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]);
+        if (n.type === "ND") g.strokeRect(x - 15, y - 15, 30, 30);
+      } else if (n.type === "D") {                         // DME: square
+        g.strokeRect(x - 11, y - 11, 22, 22);
+      } else {                                             // VOR family: hexagon
+        if (n.type !== "T") hex(12);
+        g.beginPath(); g.arc(x, y, 2.5, 0, 2 * Math.PI); g.fill();
+        if (n.type === "VD") g.strokeRect(x - 15, y - 13, 30, 26);
+        if (n.type === "VT" || n.type === "T") {           // VORTAC/TACAN: three tabs
+          for (const t of [30, 150, 270]) {
+            const a = t * Math.PI / 180; g.save(); g.translate(x + 14 * Math.cos(a), y + 14 * Math.sin(a)); g.rotate(a + Math.PI / 2);
+            g.fillRect(-7, -3, 14, 6); g.restore();
+          }
+        }
+      }
+      // label on the left so it doesn't collide with an airport code on the right
+      g.textAlign = "right"; g.textBaseline = "middle"; g.font = "bold 22px -apple-system, sans-serif";
+      g.fillText(n.id, x - 22, y); g.textBaseline = "alphabetic";
+    }
     // airports (within radar range)
     const near = settings.lat != null ? nearbyAirports(airports, settings.lat, settings.lon, settings.viewNm * 1.5) : [];
     for (const a of near) {
