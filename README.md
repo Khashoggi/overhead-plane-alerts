@@ -93,3 +93,7 @@ radar shows its predicted path to that point. Toggle and timing are in Settings.
 ## Map underlay
 A faint dark street map (Esri World Dark Gray Canvas tiles, no API key needed) sits under the radar.
 Switch it off in Settings.
+
+## Radar sweep
+A rotating green sweep beam (4 s per turn) runs over the radar. Switch it off in Settings.
+It starts off by default if your device has "Reduce Motion" turned on.

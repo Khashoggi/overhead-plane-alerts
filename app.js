@@ -5,6 +5,7 @@ const DEFAULTS = {
   lat: null, lon: null,
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30, trails: true, trailSec: 15,
   approach: true, approachSec: 60, mapUnderlay: true,
+  sweep: !(typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches),
   alertEmergency: true, alertMilitary: true, alertHeli: true, watchlist: "",
   source: "auto", localUrl: "", relayUrl: "", ntfy: "",
 };
@@ -255,7 +256,7 @@ if (typeof window !== "undefined") (function app() {
     $("alertEmergency").checked = settings.alertEmergency !== false; $("alertMilitary").checked = settings.alertMilitary !== false;
     $("alertHeli").checked = settings.alertHeli !== false; $("watchlist").value = settings.watchlist || "";
     $("approach").checked = settings.approach !== false; $("approachSec").value = settings.approachSec ?? DEFAULTS.approachSec;
-    $("mapUnderlay").checked = settings.mapUnderlay !== false;
+    $("mapUnderlay").checked = settings.mapUnderlay !== false; $("sweep_on").checked = settings.sweep !== false;
     $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
@@ -269,7 +270,7 @@ if (typeof window !== "undefined") (function app() {
       alertEmergency: $("alertEmergency").checked, alertMilitary: $("alertMilitary").checked,
       alertHeli: $("alertHeli").checked, watchlist: $("watchlist").value.trim(),
       approach: $("approach").checked, approachSec: Math.max(10, num("approachSec", DEFAULTS.approachSec)),
-      mapUnderlay: $("mapUnderlay").checked,
+      mapUnderlay: $("mapUnderlay").checked, sweep: $("sweep_on").checked,
       trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
       source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
     };
@@ -278,6 +279,7 @@ if (typeof window !== "undefined") (function app() {
   fillForm();
   if (settings.lat == null) $("settingsBox").open = true;
 
+  $("sweep_on").onchange = () => { readForm(); startSweep(); };
   $("mapUnderlay").onchange = () => { readForm(); draw(); };
   $("trails").onchange = () => { readForm(); draw(); if (running) schedule(); };
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
@@ -681,6 +683,32 @@ if (typeof window !== "undefined") (function app() {
     g.restore();
   }
 
+  // Radar sweep: a rotating beam on its own overlay canvas, so the radar itself isn't redrawn every frame.
+  let sweepFrame = null;
+  const SWEEP_MS = 4000;   // one rotation
+  function startSweep() {
+    const c = $("sweep"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
+    cancelAnimationFrame(sweepFrame);
+    g.clearRect(0, 0, W, W);
+    if (settings.sweep === false) return;
+    const frame = now => {
+      const ang = ((now % SWEEP_MS) / SWEEP_MS) * 2 * Math.PI - Math.PI / 2;   // starts at north, clockwise
+      g.clearRect(0, 0, W, W);
+      if (typeof g.createConicGradient === "function") {   // fading wedge behind the beam
+        const grad = g.createConicGradient(ang - Math.PI / 3, C, C);
+        grad.addColorStop(0, "rgba(79, 209, 165, 0)");
+        grad.addColorStop(1 / 6, "rgba(79, 209, 165, 0.22)");
+        grad.addColorStop(1 / 6 + 0.0001, "rgba(79, 209, 165, 0)");
+        grad.addColorStop(1, "rgba(79, 209, 165, 0)");
+        g.fillStyle = grad; g.beginPath(); g.moveTo(C, C); g.arc(C, C, R, ang - Math.PI / 3, ang); g.closePath(); g.fill();
+      }
+      g.strokeStyle = "rgba(79, 209, 165, 0.85)"; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(C, C); g.lineTo(C + R * Math.cos(ang), C + R * Math.sin(ang)); g.stroke();
+      sweepFrame = requestAnimationFrame(frame);
+    };
+    sweepFrame = requestAnimationFrame(frame);
+  }
+
   function draw() {
     const c = $("radar"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
     const css = getComputedStyle(document.documentElement);
@@ -814,6 +842,6 @@ if (typeof window !== "undefined") (function app() {
     }
   }
 
-  renderLog(); draw();
+  renderLog(); draw(); startSweep();
   if (settings.lat != null) setStatus("Ready");
 })();
