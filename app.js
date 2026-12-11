@@ -639,7 +639,7 @@ if (typeof window !== "undefined") (function app() {
   }
   $("logRange").onchange = renderLog;
 
-  // Map underlay: dark CARTO basemap tiles (OpenStreetMap data), drawn faintly inside the radar circle.
+  // Map underlay: Esri World Dark Gray Canvas tiles (no API key needed), drawn faintly inside the radar circle.
   const tileCache = new Map();
   function tileImg(z, x, y) {
     const key = `${z}/${x}/${y}`;
@@ -648,7 +648,7 @@ if (typeof window !== "undefined") (function app() {
       img = new Image();
       img.referrerPolicy = "no-referrer";
       img.onload = () => draw();
-      img.src = `https://${"abcd"[(x + y) % 4]}.basemaps.cartocdn.com/dark_all/${key}@2x.png`;
+      img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
       tileCache.set(key, img);
       if (tileCache.size > 300) tileCache.delete(tileCache.keys().next().value);
     }
@@ -658,8 +658,11 @@ if (typeof window !== "undefined") (function app() {
     const lat = settings.lat, lon = settings.lon;
     const pxPerNm = R / settings.viewNm;
     const nmPerTilePxZ0 = 156543.03392 * Math.cos(lat * Math.PI / 180) / 1852;   // at zoom 0
-    const z = Math.max(3, Math.min(17, Math.ceil(Math.log2(nmPerTilePxZ0 * pxPerNm))));
-    const k = nmPerTilePxZ0 / 2 ** z * pxPerNm;      // canvas px per tile px (1..2)
+    // pick the zoom where a tile pixel is ~1-1.4 canvas pixels (service max zoom 16)
+    let z = Math.ceil(Math.log2(nmPerTilePxZ0 * pxPerNm));
+    if (nmPerTilePxZ0 / 2 ** z * pxPerNm > 1.4) z++;     // only go finer when tiles would be blown up a lot
+    z = Math.max(3, Math.min(16, z));
+    const k = nmPerTilePxZ0 / 2 ** z * pxPerNm;      // canvas px per tile px
     const n = 256 * 2 ** z;
     const wx = (lon + 180) / 360 * n;
     const sl = Math.sin(lat * Math.PI / 180);

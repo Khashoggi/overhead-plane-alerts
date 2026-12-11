@@ -1,5 +1,5 @@
 // Caches the app shell for offline launch and opens the flight link when an alert is tapped.
-const CACHE = "overhead-v16";
+const CACHE = "overhead-v17";
 const SHELL = ["./", "index.html", "app.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-180.png", "airports.json", "aircraft_types.json", "navaids.json"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => {

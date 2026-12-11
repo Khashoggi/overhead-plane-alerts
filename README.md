@@ -91,5 +91,5 @@ a heads-up such as "N37502 overhead in ~45 s from the W", and a dashed orange li
 radar shows its predicted path to that point. Toggle and timing are in Settings.
 
 ## Map underlay
-A faint dark street map (CARTO basemap, © OpenStreetMap contributors) sits under the radar.
+A faint dark street map (Esri World Dark Gray Canvas tiles, no API key needed) sits under the radar.
 Switch it off in Settings.
