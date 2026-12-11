@@ -524,7 +524,7 @@ if (typeof window !== "undefined") (function app() {
   const photoCache = new Map(); // hex -> photo object, or null if none
   let photoShownFor = null;
   // Photo sources, in order: 1. Planespotters.net, 2. Airport-Data.com (both by hex/registration),
-  // 3. web image search by registration, 4. a Wikipedia photo of the same type flagged as not the actual aircraft.
+  // 3. keyless image search by registration (Openverse, Wikimedia Commons), 4. a Wikipedia photo of the same type flagged as not the actual aircraft.
   async function tryJSON(urls) {
     for (const u of urls) { try { return await fetchJSON(u); } catch {} }
     throw new Error("unreachable");
@@ -548,18 +548,30 @@ if (typeof window !== "undefined") (function app() {
       const p = (d.data || [])[0];
       if (p && p.image) ph = { src: p.image.replace("/thumbnails/", "/"), thumb: p.image, link: p.link, credit: `© ${p.photographer}`, site: "Airport-Data.com" };
     } catch {}
-    // 3. web image search by tail number (stands in for Google Images; needs a key on the relay)
-    if (!ph && ac.r && relay) try {
-      const d = await fetchJSON(`${relayBase()}/api/imagesearch?reg=${reg}`);
-      const p = (d.results || [])[0];
-      if (p) ph = { src: p.src, thumb: p.thumb, link: p.page, credit: `Web image result for ${ac.r}`, site: p.source || "source", web: true };
-    } catch {}
-    // 3b. keyless backup for the web search: Wikimedia Commons photos tagged with this registration
+    // 3. free, keyless image search by tail number: Openverse (openly licensed photos, incl. Flickr)
+    if (!ph && ac.r) ph = await openversePhoto(ac.r);
+    // 3b. then Wikimedia Commons photos tagged with this registration
     if (!ph && ac.r) ph = await commonsPhoto(ac.r);
     // 4. generic photo of the same type, shown with a NOT ACTUAL AIRCRAFT banner
     if (!ph) ph = await typePhoto(ac);
     if (ph || reached) photoCache.set(hex, ph);
     return ph || (reached ? null : undefined);
+  }
+  async function openversePhoto(reg) {
+    const want = reg.toUpperCase().replace(/-/g, "");
+    const urls = [`https://api.openverse.org/v1/images/?q=${encodeURIComponent(reg)}&page_size=10&mature=false`,
+                  relayBase() && `${relayBase()}/api/imagesearch?reg=${encodeURIComponent(reg)}`].filter(Boolean);
+    try {
+      const d = await tryJSON(urls);
+      const norm = x => String(x || "").toUpperCase().replace(/-/g, "");
+      // only accept results whose title or tags actually mention the tail number
+      const p = (d.results || []).find(r => norm(r.title).includes(want) || (r.tags || []).some(t => norm(t.name) === want));
+      if (!p) return null;
+      const l = String(p.license || "").toLowerCase();
+      const lic = !l ? "" : l === "pdm" ? "Public domain" : l === "cc0" ? "CC0" : `CC ${l.toUpperCase()} ${p.license_version || ""}`.trim();
+      return { src: p.url, thumb: p.thumbnail, link: p.foreign_landing_url || p.url,
+               credit: `© ${p.creator || "unknown"}${lic ? ` (${lic})` : ""}`, site: p.source ? `${p.source} via Openverse` : "Openverse" };
+    } catch { return null; }
   }
   // Wikimedia Commons: free-licensed photos, searched by registration (no key needed).
   async function commonsPhoto(reg) {
@@ -614,7 +626,6 @@ if (typeof window !== "undefined") (function app() {
     if (photoShownFor !== hex) return;
     const img = ph ? `<a class="phwrap" href="${esc(ph.link)}" target="_blank" rel="noopener"><img class="ph" src="${esc(ph.src)}"
         ${ph.thumb ? `onerror="this.onerror=null;this.src='${esc(ph.thumb)}'"` : ""} alt="${ph.generic ? "Example photo of the same type" : "Photo of " + esc(p.ac.r || d.callsign)}">
-        ${ph.web ? `<div class="webres">Web image search result: may not be this exact aircraft</div>` : ""}
         ${ph.generic ? `<div class="notactual">NOT ACTUAL AIRCRAFT ${esc(p.ac.r || d.callsign)}<br><small>Same type, different plane</small></div>` : ""}</a>
       <div class="credit">${esc(ph.credit)} · <a href="${esc(ph.link)}" target="_blank" rel="noopener">${esc(ph.site)}</a></div>`
       : `<div class="noimg">${ph === null ? "No photo of this aircraft yet." : "Couldn't load photo."}</div>`;

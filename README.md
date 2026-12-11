@@ -68,9 +68,8 @@ photo of the closest aircraft currently overhead, looked up by its ICAO hex code
 registration, trying in order:
 1. Planespotters.net photo API
 2. Airport-Data.com photo API
-3. Web image search for the tail number (Brave Search API through the relay; set `BRAVE_API_KEY`
-   in Vercel → Project → Settings → Environment Variables to enable). Wikimedia Commons photos
-   tagged with the registration are used as a keyless backup.
+3. Free, keyless image search for the tail number: Openverse (openly licensed photos, including
+   Flickr), then Wikimedia Commons. Only results that name the tail number are used.
 4. A Wikipedia photo of the same aircraft type with a red NOT ACTUAL AIRCRAFT banner.
 Photographers are credited and linked. The relay (`api/photo.js` on Vercel, or `/api/photo` from `scanner --serve`) is used if direct requests are blocked.
 
