@@ -489,13 +489,13 @@ if (typeof window !== "undefined") (function app() {
   let running = false;
   $("startBtn").onclick = async () => {
     if (running) {
-      running = false; clearTimeout(timer);
+      running = false; clearTimeout(timer); startSweep();
       $("startBtn").textContent = "Start watching"; setStatus("Paused");
       if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
       return;
     }
     readForm();
-    running = true;
+    running = true; startSweep();
     $("startBtn").textContent = "Stop";
     await poll(); schedule();
     try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
@@ -685,12 +685,12 @@ if (typeof window !== "undefined") (function app() {
 
   // Radar sweep: a rotating beam on its own overlay canvas, so the radar itself isn't redrawn every frame.
   let sweepFrame = null;
-  const SWEEP_MS = 4000;   // one rotation
+  const SWEEP_MS = 5000;   // one rotation (20% slower than the original 4 s)
   function startSweep() {
     const c = $("sweep"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
     cancelAnimationFrame(sweepFrame);
     g.clearRect(0, 0, W, W);
-    if (settings.sweep === false) return;
+    if (settings.sweep === false || !running) return;   // only sweeps while watching
     const frame = now => {
       const ang = ((now % SWEEP_MS) / SWEEP_MS) * 2 * Math.PI - Math.PI / 2;   // starts at north, clockwise
       g.clearRect(0, 0, W, W);
@@ -701,6 +701,21 @@ if (typeof window !== "undefined") (function app() {
         grad.addColorStop(1 / 6 + 0.0001, "rgba(79, 209, 165, 0)");
         grad.addColorStop(1, "rgba(79, 209, 165, 0)");
         g.fillStyle = grad; g.beginPath(); g.moveTo(C, C); g.arc(C, C, R, ang - Math.PI / 3, ang); g.closePath(); g.fill();
+      }
+      // planes "painted" by the beam glow briefly, fading over HIT_MS
+      const HIT_MS = 900;
+      for (const pt of planeXY) {
+        const phi = Math.atan2(pt.y - C, pt.x - C);
+        const behind = ((ang - phi) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+        const since = (behind / (2 * Math.PI)) * SWEEP_MS;
+        if (since > HIT_MS) continue;
+        const f = 1 - since / HIT_MS;
+        const glow = g.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, 34);
+        glow.addColorStop(0, `rgba(180, 255, 220, ${0.75 * f})`);
+        glow.addColorStop(1, "rgba(79, 209, 165, 0)");
+        g.fillStyle = glow; g.beginPath(); g.arc(pt.x, pt.y, 34, 0, 2 * Math.PI); g.fill();
+        g.strokeStyle = `rgba(200, 255, 230, ${f})`; g.lineWidth = 3;
+        g.beginPath(); g.arc(pt.x, pt.y, 22 + 10 * (1 - f), 0, 2 * Math.PI); g.stroke();
       }
       g.strokeStyle = "rgba(79, 209, 165, 0.85)"; g.lineWidth = 3;
       g.beginPath(); g.moveTo(C, C); g.lineTo(C + R * Math.cos(ang), C + R * Math.sin(ang)); g.stroke();
@@ -842,6 +857,6 @@ if (typeof window !== "undefined") (function app() {
     }
   }
 
-  renderLog(); draw(); startSweep();
+  renderLog(); draw();
   if (settings.lat != null) setStatus("Ready");
 })();

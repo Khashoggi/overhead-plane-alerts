@@ -95,5 +95,6 @@ A faint dark street map (Esri World Dark Gray Canvas tiles, no API key needed) s
 Switch it off in Settings.
 
 ## Radar sweep
-A rotating green sweep beam (4 s per turn) runs over the radar. Switch it off in Settings.
-It starts off by default if your device has "Reduce Motion" turned on.
+A rotating green sweep beam (5 s per turn) runs over the radar. Switch it off in Settings.
+It only runs while you're watching, briefly lights up each plane as the beam passes it,
+and starts off by default if your device has "Reduce Motion" turned on.
