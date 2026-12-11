@@ -1,0 +1,10 @@
+{
+  "lat": 34.0522,
+  "lon": -118.2437,
+  "radius_nm": 2.0,
+  "max_altitude_ft": 20000,
+  "poll_seconds": 15,
+  "cooldown_minutes": 30,
+  "source": "auto",
+  "ntfy_topic": "overhead-change-me"
+}

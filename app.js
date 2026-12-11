@@ -1,0 +1,304 @@
+/* Overhead: notifies you when an aircraft passes over your location. */
+"use strict";
+
+const DEFAULTS = {
+  lat: null, lon: null,
+  radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30,
+  source: "auto", localUrl: "", ntfy: "",
+};
+const SOURCES = {
+  "adsb.lol": (lat, lon, r) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${r}`,
+  "airplanes.live": (lat, lon, r) => `https://api.airplanes.live/v2/point/${lat}/${lon}/${r}`,
+};
+const POLL_MS = 10000;
+
+/* ---------- pure logic (also used by tests) ---------- */
+
+function distanceNm(lat1, lon1, lat2, lon2) {
+  const R = 3440.065, rad = Math.PI / 180;
+  const dp = (lat2 - lat1) * rad, dl = (lon2 - lon1) * rad;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dl / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function bearingDeg(lat1, lon1, lat2, lon2) {
+  const rad = Math.PI / 180;
+  const y = Math.sin((lon2 - lon1) * rad) * Math.cos(lat2 * rad);
+  const x = Math.cos(lat1 * rad) * Math.sin(lat2 * rad) -
+            Math.sin(lat1 * rad) * Math.cos(lat2 * rad) * Math.cos((lon2 - lon1) * rad);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+
+function altitudeOf(ac) {
+  const a = ac.alt_baro ?? ac.alt_geom;
+  return a === "ground" ? "ground" : (typeof a === "number" ? a : null);
+}
+
+/** Annotate aircraft with distance/bearing and whether they count as overhead. */
+function classify(aircraft, s) {
+  return aircraft
+    .filter(ac => typeof ac.lat === "number" && typeof ac.lon === "number")
+    .map(ac => {
+      const dist = distanceNm(s.lat, s.lon, ac.lat, ac.lon);
+      const alt = altitudeOf(ac);
+      const overhead = dist <= s.radiusNm && alt !== "ground" &&
+        !(s.maxAltFt > 0 && typeof alt === "number" && alt > s.maxAltFt);
+      return { ac, dist, brg: bearingDeg(s.lat, s.lon, ac.lat, ac.lon), alt, overhead };
+    })
+    .sort((a, b) => a.dist - b.dist);
+}
+
+function describe(p) {
+  const ac = p.ac;
+  const callsign = (ac.flight || "").trim() || ac.r || (ac.hex || "?").toUpperCase();
+  const type = ac.t || "?";
+  const kind = ac.desc ? `${ac.desc} (${type})` : type;
+  const alt = p.alt === "ground" ? "on ground" :
+    p.alt == null ? "altitude unknown" : `${Math.round(p.alt).toLocaleString("en-US")} ft`;
+  const rate = ac.baro_rate ?? ac.geom_rate;
+  const trend = typeof rate === "number" ? (rate > 300 ? " ↑" : rate < -300 ? " ↓" : "") : "";
+  const speed = typeof ac.gs === "number" ? `${Math.round(ac.gs)} kt (${Math.round(ac.gs * 1.15078)} mph)` : "speed unknown";
+  const extras = [ac.r && `Reg ${ac.r}`, ac.ownOp, (ac.dbFlags & 1) && "Military"].filter(Boolean);
+  return {
+    callsign, kind, alt: alt + trend, speed,
+    title: `${callsign} overhead`,
+    body: `${kind}\n${alt}${trend} · ${speed}\n${p.dist.toFixed(1)} nm away` + (extras.length ? `\n${extras.join(" · ")}` : ""),
+    link: `https://globe.adsb.lol/?icao=${ac.hex || ""}`,
+  };
+}
+
+/** Returns the overhead planes that should alert now, and updates `seen` (hex -> ms). */
+function dueAlerts(planes, seen, cooldownMin, now) {
+  const due = [];
+  for (const p of planes) {
+    if (!p.overhead) continue;
+    const key = p.ac.hex || describe(p).callsign;
+    if (now - (seen[key] || 0) < cooldownMin * 60000) continue;
+    seen[key] = now;
+    due.push(p);
+  }
+  for (const k of Object.keys(seen)) if (now - seen[k] > cooldownMin * 60000) delete seen[k];
+  return due;
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts };
+}
+
+/* ---------- browser app ---------- */
+
+if (typeof window !== "undefined") (function app() {
+  const $ = id => document.getElementById(id);
+  let settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("overhead.settings") || "{}"));
+  let seen = JSON.parse(localStorage.getItem("overhead.seen") || "{}");
+  let history = JSON.parse(localStorage.getItem("overhead.history") || "[]");
+  let planes = [];
+  let timer = null, wakeLock = null, swReg = null;
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").then(r => (swReg = r)).catch(() => {});
+  }
+
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (isIOS && !standalone) $("iosHint").hidden = false;
+
+  function setStatus(text, cls) {
+    $("statusText").textContent = text;
+    $("dot").className = "dot" + (cls ? " " + cls : "");
+  }
+
+  /* settings form */
+  function fillForm() {
+    $("lat").value = settings.lat ?? ""; $("lon").value = settings.lon ?? "";
+    $("radius").value = settings.radiusNm; $("maxAlt").value = settings.maxAltFt;
+    $("viewR").value = settings.viewNm; $("cooldown").value = settings.cooldownMin;
+    $("source").value = settings.source; $("localUrl").value = settings.localUrl;
+    $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
+  }
+  function readForm() {
+    const num = (id, d) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : d; };
+    settings = {
+      lat: num("lat", null), lon: num("lon", null),
+      radiusNm: num("radius", DEFAULTS.radiusNm), maxAltFt: num("maxAlt", DEFAULTS.maxAltFt),
+      viewNm: num("viewR", DEFAULTS.viewNm), cooldownMin: num("cooldown", DEFAULTS.cooldownMin),
+      source: $("source").value, localUrl: $("localUrl").value.trim(), ntfy: $("ntfy").value.trim(),
+    };
+    localStorage.setItem("overhead.settings", JSON.stringify(settings));
+  }
+  fillForm();
+  if (settings.lat == null) $("settingsBox").open = true;
+
+  $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
+  $("saveBtn").onclick = () => {
+    readForm(); $("saved").textContent = "Saved"; setTimeout(() => ($("saved").textContent = ""), 1500);
+    draw(); if (timer) poll();
+  };
+  $("locBtn").onclick = () => {
+    if (!navigator.geolocation) return alert("Location isn't available in this browser.");
+    $("locBtn").textContent = "Locating…";
+    navigator.geolocation.getCurrentPosition(pos => {
+      $("lat").value = pos.coords.latitude.toFixed(5);
+      $("lon").value = pos.coords.longitude.toFixed(5);
+      $("locBtn").textContent = "Use my current location";
+      readForm(); draw();
+    }, err => {
+      $("locBtn").textContent = "Use my current location";
+      alert("Couldn't get your location: " + err.message);
+    }, { enableHighAccuracy: true, timeout: 15000 });
+  };
+
+  /* notifications */
+  function updateNotifBtn() {
+    const ok = "Notification" in window && Notification.permission === "granted";
+    $("notifBtn").textContent = ok ? "Alerts on" : "Enable alerts";
+    $("notifBtn").disabled = ok;
+  }
+  updateNotifBtn();
+  $("notifBtn").onclick = async () => {
+    if (!("Notification" in window)) {
+      return alert(isIOS ? "Add Overhead to your Home Screen first, then open it from there to enable alerts."
+                         : "This browser doesn't support notifications.");
+    }
+    await Notification.requestPermission();
+    updateNotifBtn();
+  };
+
+  async function sendAlert(d) {
+    if ("Notification" in window && Notification.permission === "granted") {
+      const opts = { body: d.body, icon: "icon-192.png", badge: "icon-192.png", tag: d.title, data: { url: d.link } };
+      try {
+        const reg = swReg || (await navigator.serviceWorker?.getRegistration());
+        if (reg) await reg.showNotification(d.title, opts); else new Notification(d.title, opts);
+      } catch (e) { console.warn("notification failed", e); }
+    }
+    if (settings.ntfy) {
+      fetch(`https://ntfy.sh/${encodeURIComponent(settings.ntfy)}`, {
+        method: "POST", body: d.body,
+        headers: { Title: d.title, Tags: "airplane", Click: d.link },
+      }).catch(e => console.warn("ntfy failed", e));
+    }
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  }
+  $("testBtn").onclick = () => sendAlert({
+    title: "UAL1234 overhead", link: "https://globe.adsb.lol/",
+    body: "Boeing 737-900 (B739)\n8,500 ft ↓ · 245 kt (282 mph)\n0.8 nm away",
+  });
+
+  /* data */
+  async function fetchJSON(url) {
+    const r = await fetch(url, { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }
+  async function fetchAircraft() {
+    if (settings.source === "local") {
+      const d = await fetchJSON(settings.localUrl);
+      return d.aircraft || [];
+    }
+    const names = settings.source === "auto" ? Object.keys(SOURCES) : [settings.source];
+    const r = Math.min(250, Math.ceil(Math.max(settings.viewNm, settings.radiusNm)) + 1);
+    let lastErr;
+    for (const n of names) {
+      try {
+        const d = await fetchJSON(SOURCES[n](settings.lat.toFixed(4), settings.lon.toFixed(4), r));
+        return d.ac || d.aircraft || [];
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr;
+  }
+
+  async function poll() {
+    if (settings.lat == null || settings.lon == null) {
+      setStatus("Set your location in Settings", "err"); $("settingsBox").open = true; return;
+    }
+    try {
+      planes = classify(await fetchAircraft(), settings);
+      const due = dueAlerts(planes, seen, settings.cooldownMin, Date.now());
+      localStorage.setItem("overhead.seen", JSON.stringify(seen));
+      for (const p of due) {
+        const d = describe(p);
+        history.unshift({ t: Date.now(), title: d.title, body: d.body, link: d.link });
+        sendAlert(d);
+      }
+      history = history.slice(0, 100);
+      localStorage.setItem("overhead.history", JSON.stringify(history));
+      const n = planes.filter(p => p.overhead).length;
+      setStatus(`Live · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`, "live");
+      $("count").textContent = `${planes.length} within ${settings.viewNm} nm${n ? ` · ${n} overhead` : ""}`;
+    } catch (e) {
+      setStatus("Can't reach flight data: " + e.message, "err");
+    }
+    renderList(); renderLog(); draw();
+  }
+
+  $("startBtn").onclick = async () => {
+    if (timer) {
+      clearInterval(timer); timer = null;
+      $("startBtn").textContent = "Start watching"; setStatus("Paused");
+      if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+      return;
+    }
+    readForm();
+    $("startBtn").textContent = "Stop";
+    poll(); timer = setInterval(poll, POLL_MS);
+    try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+  };
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "visible" && timer) {
+      poll();
+      try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+    }
+  });
+
+  /* rendering */
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  function renderList() {
+    const shown = planes.filter(p => p.dist <= settings.viewNm).slice(0, 30);
+    $("list").innerHTML = shown.length ? shown.map(p => {
+      const d = describe(p);
+      return `<div class="plane${p.overhead ? " over" : ""}">
+        <div><div class="cs"><a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(d.callsign)}</a>${p.overhead ? '<span class="badge">OVERHEAD</span>' : ""}</div>
+        <div class="kind">${esc(d.kind)}</div></div>
+        <div class="nums"><div>${esc(d.alt)}</div><div class="kind">${esc(d.speed)} · ${p.dist.toFixed(1)} nm</div></div>
+      </div>`;
+    }).join("") : `<div class="muted" style="padding-top:8px">No aircraft within ${settings.viewNm} nm right now.</div>`;
+  }
+  function renderLog() {
+    $("log").innerHTML = history.length ? history.slice(0, 50).map(h =>
+      `<div><b>${esc(h.title)}</b> <span class="muted">${new Date(h.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span><br>${esc(h.body).replace(/\n/g, " · ")}</div>`
+    ).join("") : '<div class="muted">No alerts yet.</div>';
+  }
+
+  function draw() {
+    const c = $("radar"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
+    const css = getComputedStyle(document.documentElement);
+    const col = n => css.getPropertyValue(n).trim();
+    g.clearRect(0, 0, W, W);
+    g.strokeStyle = col("--line"); g.lineWidth = 2; g.fillStyle = col("--muted"); g.font = "24px -apple-system, sans-serif";
+    for (let i = 1; i <= 4; i++) { g.beginPath(); g.arc(C, C, (R * i) / 4, 0, 2 * Math.PI); g.stroke(); }
+    g.beginPath(); g.moveTo(C - R, C); g.lineTo(C + R, C); g.moveTo(C, C - R); g.lineTo(C, C + R); g.stroke();
+    g.textAlign = "center"; g.fillText("N", C, 24); g.fillText(`${settings.viewNm} nm`, C + R - 40, C - 10);
+    // overhead zone
+    const zr = Math.min(1, settings.radiusNm / settings.viewNm) * R;
+    g.fillStyle = "rgba(245,184,75,0.10)"; g.strokeStyle = col("--warn");
+    g.beginPath(); g.arc(C, C, zr, 0, 2 * Math.PI); g.fill(); g.setLineDash([8, 8]); g.stroke(); g.setLineDash([]);
+    g.fillStyle = col("--accent"); g.beginPath(); g.arc(C, C, 9, 0, 2 * Math.PI); g.fill();
+    // planes
+    for (const p of planes) {
+      if (p.dist > settings.viewNm) continue;
+      const rr = (p.dist / settings.viewNm) * R, a = (p.brg - 90) * Math.PI / 180;
+      const x = C + rr * Math.cos(a), y = C + rr * Math.sin(a);
+      const color = p.overhead ? col("--warn") : col("--text");
+      g.save(); g.translate(x, y); g.rotate(((p.ac.track ?? p.ac.true_heading ?? 0) * Math.PI) / 180);
+      g.fillStyle = color; g.beginPath();
+      g.moveTo(0, -18); g.lineTo(12, 14); g.lineTo(0, 7); g.lineTo(-12, 14); g.closePath(); g.fill(); g.restore();
+      g.fillStyle = color; g.textAlign = "left"; g.font = "22px -apple-system, sans-serif";
+      const alt = typeof p.alt === "number" ? ` ${Math.round(p.alt / 100)}` : "";
+      g.fillText(describe(p).callsign + alt, x + 18, y - 8);
+    }
+  }
+
+  renderLog(); draw();
+  if (settings.lat != null) setStatus("Ready");
+})();
