@@ -46,3 +46,8 @@ Optional: set env var `ALLOWED_ORIGIN` to limit which sites can use the relay.)
     python3 scanner/plane_notifier.py --serve 8080 --lat YOUR_LAT --lon YOUR_LON --ntfy-topic YOUR_TOPIC
 This sends ntfy push alerts 24/7 and serves the app at `http://<computer-name>.local:8080/`
 on your Wi-Fi, where it uses the relay automatically.
+
+## Airports on the radar
+Nearby airports are drawn as green diamonds (bigger = larger airport), and the three
+nearest are listed under the radar. Data: `airports.json`, built from the public-domain
+OurAirports dataset (large and medium airports, plus small ones with an ICAO or IATA code).

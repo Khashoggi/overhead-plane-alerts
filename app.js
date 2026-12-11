@@ -95,8 +95,21 @@ function dueAlerts(planes, seen, cooldownMin, now) {
   return due;
 }
 
+/** Airports ([code, name, lat, lon, size 1-3]) sorted by distance, within maxNm. */
+function nearbyAirports(list, lat, lon, maxNm) {
+  const dLat = maxNm / 60 + 0.1;
+  return list
+    .filter(a => Math.abs(a[2] - lat) <= dLat)
+    .map(a => ({ code: a[0], name: a[1], size: a[4],
+      dist: distanceNm(lat, lon, a[2], a[3]), brg: bearingDeg(lat, lon, a[2], a[3]) }))
+    .filter(a => a.dist <= maxNm)
+    .sort((a, b) => a.dist - b.dist);
+}
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const compass = deg => COMPASS[Math.round(deg / 45) % 8];
+
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports };
 }
 
 /* ---------- browser app ---------- */
@@ -107,6 +120,8 @@ if (typeof window !== "undefined") (function app() {
   let seen = JSON.parse(localStorage.getItem("overhead.seen") || "{}");
   let history = JSON.parse(localStorage.getItem("overhead.history") || "[]");
   let planes = [];
+  let airports = [];
+  fetch("airports.json").then(r => r.json()).then(a => { airports = a; draw(); }).catch(() => {});
   let timer = null, wakeLock = null, swReg = null;
 
   if ("serviceWorker" in navigator) {
@@ -360,6 +375,22 @@ if (typeof window !== "undefined") (function app() {
     g.fillStyle = "rgba(245,184,75,0.10)"; g.strokeStyle = col("--warn");
     g.beginPath(); g.arc(C, C, zr, 0, 2 * Math.PI); g.fill(); g.setLineDash([8, 8]); g.stroke(); g.setLineDash([]);
     g.fillStyle = col("--accent"); g.beginPath(); g.arc(C, C, 9, 0, 2 * Math.PI); g.fill();
+    // airports (within radar range)
+    const near = settings.lat != null ? nearbyAirports(airports, settings.lat, settings.lon, settings.viewNm * 1.5) : [];
+    for (const a of near) {
+      if (a.dist > settings.viewNm) continue;
+      const rr = (a.dist / settings.viewNm) * R, ang = (a.brg - 90) * Math.PI / 180;
+      const x = C + rr * Math.cos(ang), y = C + rr * Math.sin(ang), sz = 5 + a.size * 3;
+      g.strokeStyle = col("--accent"); g.lineWidth = a.size === 3 ? 4 : 3; g.globalAlpha = a.size === 1 ? 0.6 : 0.95;
+      g.beginPath(); g.moveTo(x, y - sz); g.lineTo(x + sz, y); g.lineTo(x, y + sz); g.lineTo(x - sz, y); g.closePath(); g.stroke();
+      g.fillStyle = col("--accent"); g.textAlign = "center";
+      g.font = `${a.size === 3 ? "bold 22" : "20"}px -apple-system, sans-serif`;
+      g.fillText(a.code, x, y + sz + 22); g.globalAlpha = 1;
+    }
+    $("airportsLine").textContent = near.length
+      ? "Nearest airports: " + near.slice(0, 3).map(a => `${a.code} ${a.dist.toFixed(1)} nm ${compass(a.brg)}`).join(" · ")
+      : (airports.length && settings.lat != null ? `No airports within ${Math.round(settings.viewNm * 1.5)} nm` : "");
+    g.lineWidth = 2;
     // planes
     for (const p of planes) {
       if (p.dist > settings.viewNm) continue;
