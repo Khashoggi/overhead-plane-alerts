@@ -96,11 +96,9 @@
     <div id="airportsLine" class="muted" style="text-align:center;margin-top:6px"></div>
     <div class="row" style="justify-content:center;margin-top:10px">
       <button id="startBtn" class="primary">Start watching</button>
-      <button id="notifBtn">Enable alerts</button>
-      <button id="testBtn">Test alert</button>
     </div>
     <div id="iosHint" class="hint" hidden>
-      On iPhone: tap Share → <b>Add to Home Screen</b>, open Overhead from your home screen, then tap Enable alerts.
+      On iPhone: tap Share → <b>Add to Home Screen</b>, open Overhead from your home screen, then tap Enable alerts in Settings.
       iOS only lets web apps check for planes while they're open; for alerts with the app closed, use the ntfy option below.
     </div>
   </div>
@@ -120,6 +118,8 @@
   <div class="card">
     <details id="settingsBox">
       <summary>Settings</summary>
+      <label>Alerts on this device</label>
+      <div class="row"><button id="notifBtn">Enable alerts</button><button id="testBtn">Test alert</button></div>
       <div class="grid2">
         <div><label for="lat">Latitude</label><input id="lat" inputmode="decimal" placeholder="34.0522"></div>
         <div><label for="lon">Longitude</label><input id="lon" inputmode="decimal" placeholder="-118.2437"></div>
