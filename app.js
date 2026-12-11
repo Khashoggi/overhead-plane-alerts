@@ -214,7 +214,7 @@ if (typeof window !== "undefined") (function app() {
     }
     return r.json();
   }
-  // A relay (scanner --serve on your computer, or the Deno Deploy relay) fetches feeds server-side.
+  // A relay (scanner --serve on your computer, or the Vercel api/aircraft function) fetches feeds server-side.
   const servedByRelay = !/github\.io$/.test(location.hostname) && location.protocol.startsWith("http");
   const relayBase = () => (settings.relayUrl || (servedByRelay ? location.origin : "")).replace(/\/$/, "");
   async function fetchFrom(name) {
