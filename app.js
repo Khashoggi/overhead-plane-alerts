@@ -391,9 +391,9 @@ if (typeof window !== "undefined") (function app() {
       if (a.dist > settings.viewNm) continue;
       const rr = (a.dist / settings.viewNm) * R, ang = (a.brg - 90) * Math.PI / 180;
       const x = C + rr * Math.cos(ang), y = C + rr * Math.sin(ang), sz = 5 + a.size * 3;
-      g.strokeStyle = col("--accent"); g.lineWidth = a.size === 3 ? 4 : 3; g.globalAlpha = a.size === 1 ? 0.6 : 0.95;
+      g.strokeStyle = col("--alert"); g.lineWidth = a.size === 3 ? 4 : 3; g.globalAlpha = a.size === 1 ? 0.6 : 0.95;
       g.beginPath(); g.moveTo(x, y - sz); g.lineTo(x + sz, y); g.lineTo(x, y + sz); g.lineTo(x - sz, y); g.closePath(); g.stroke();
-      g.fillStyle = col("--accent"); g.textAlign = "left"; g.textBaseline = "middle";
+      g.fillStyle = col("--alert"); g.textAlign = "left"; g.textBaseline = "middle";
       g.font = `${a.size === 3 ? "bold 26" : a.size === 2 ? "bold 24" : "22"}px -apple-system, sans-serif`;
       g.fillText(a.code, x + sz + 6, y); g.globalAlpha = 1; g.textBaseline = "alphabetic";
     }

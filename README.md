@@ -48,6 +48,6 @@ This sends ntfy push alerts 24/7 and serves the app at `http://<computer-name>.l
 on your Wi-Fi, where it uses the relay automatically.
 
 ## Airports on the radar
-Nearby airports are drawn as green diamonds (bigger = larger airport), and the three
+Nearby airports are drawn as red diamonds (bigger = larger airport), and the three
 nearest are listed under the radar. Data: `airports.json`, built from the public-domain
 OurAirports dataset (large and medium airports, plus small ones with an ICAO or IATA code).
