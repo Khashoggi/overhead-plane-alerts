@@ -489,8 +489,12 @@ if (typeof window !== "undefined") (function app() {
       g.fillStyle = color; g.beginPath();
       g.moveTo(0, -18); g.lineTo(12, 14); g.lineTo(0, 7); g.lineTo(-12, 14); g.closePath(); g.fill(); g.restore();
       g.fillStyle = color; g.textAlign = "left"; g.font = "22px -apple-system, sans-serif";
-      const alt = typeof p.alt === "number" ? ` ${Math.round(p.alt / 100)}` : "";
-      g.fillText(describe(p).callsign + alt, x + 18, y - 8);
+      const cs = describe(p).callsign;
+      g.fillText(cs, x + 18, y - 8);
+      if (typeof p.alt === "number") {   // altitude in hundreds of feet, orange
+        g.fillStyle = "#ff8c1a"; g.font = "bold 22px -apple-system, sans-serif";
+        g.fillText(String(Math.round(p.alt / 100)).padStart(3, "0"), x + 18 + g.measureText(cs + " ").width, y - 8);
+      }
     }
   }
 
