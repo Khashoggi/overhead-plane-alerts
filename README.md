@@ -61,3 +61,9 @@ dotted ring = NDB, square = DME) and their identifier. Data: `navaids.json`, fro
 Each aircraft leaves a fading dot trail of its recent positions (default 15 seconds).
 Turn it on or off, or change its length, in Settings. While trails are on, the app
 refreshes every 3 seconds instead of 10.
+
+## Overhead-now photo
+The "Overhead now" pane (right side on wide screens, under the radar on a phone) shows a
+photo of the closest aircraft currently overhead, looked up by its ICAO hex code and
+registration through Planespotters.net's public photo API, with the photographer credited
+and linked. The relay (`api/photo.js` on Vercel, or `/api/photo` from `scanner --serve`) is used if direct requests are blocked.

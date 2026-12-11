@@ -382,7 +382,7 @@ if (typeof window !== "undefined") (function app() {
     } catch (e) {
       setStatus("Can't reach flight data: " + e.message, "err");
     }
-    renderList(); renderLog(); draw();
+    renderList(); renderLog(); draw(); renderPhoto();
   }
 
   let running = false;
@@ -419,6 +419,48 @@ if (typeof window !== "undefined") (function app() {
       </div>`;
     }).join("") : `<div class="muted" style="padding-top:8px">No aircraft within ${settings.viewNm} nm right now.</div>`;
   }
+  // Right-side pane: photo of the closest aircraft currently overhead (Planespotters.net).
+  const photoCache = new Map(); // hex -> photo object, or null if none
+  let photoShownFor = null;
+  async function fetchPhoto(ac) {
+    const hex = (ac.hex || "").toLowerCase();
+    if (photoCache.has(hex)) return photoCache.get(hex);
+    const q = `hex=${encodeURIComponent(hex)}&reg=${encodeURIComponent(ac.r || "")}`;
+    const urls = [
+      `https://api.planespotters.net/pub/photos/hex/${encodeURIComponent(hex)}${ac.r ? `?reg=${encodeURIComponent(ac.r)}` : ""}`,
+      ...(relayBase() ? [`${relayBase()}/api/photo?${q}`] : []),
+    ];
+    for (const u of urls) {
+      try {
+        const d = await fetchJSON(u);
+        const ph = (d.photos || [])[0] || null;
+        photoCache.set(hex, ph);
+        return ph;
+      } catch {}
+    }
+    return undefined; // couldn't reach any source; try again next time
+  }
+  async function renderPhoto() {
+    const box = $("photoBody");
+    const p = planes.filter(x => x.overhead).sort((a, b) => a.dist - b.dist)[0];
+    if (!p) { photoShownFor = null; box.innerHTML = '<div class="noimg">No aircraft overhead right now.</div>'; return; }
+    await enrich(p.ac);
+    const d = describe(p);
+    const hex = p.ac.hex;
+    const info = `<div class="reg">${esc(p.ac.r || d.callsign)}</div>
+      <div>${esc(d.kind)}</div>
+      <div class="muted">${p.ac.r && d.callsign !== p.ac.r ? esc(d.callsign) + " · " : ""}${esc(d.alt)} · ${esc(d.speed)} · ${p.dist.toFixed(1)} nm</div>`;
+    if (photoShownFor === hex) { box.querySelector(".info").innerHTML = info; return; }
+    photoShownFor = hex;
+    box.innerHTML = `<div class="noimg">Loading photo…</div><div class="info">${info}</div>`;
+    const ph = await fetchPhoto(p.ac);
+    if (photoShownFor !== hex) return;
+    const img = ph ? `<a href="${esc(ph.link)}" target="_blank" rel="noopener"><img class="ph" src="${esc((ph.thumbnail_large || ph.thumbnail).src)}" alt="Photo of ${esc(p.ac.r || d.callsign)}"></a>
+      <div class="credit">© ${esc(ph.photographer)} · <a href="${esc(ph.link)}" target="_blank" rel="noopener">Planespotters.net</a></div>`
+      : `<div class="noimg">${ph === null ? "No photo of this aircraft yet." : "Couldn't load photo."}</div>`;
+    box.innerHTML = img + `<div class="info">${info}</div>`;
+  }
+
   function renderLog() {
     $("log").innerHTML = history.length ? history.slice(0, 50).map(h =>
       `<div><b>${esc(h.title)}</b> <span class="muted">${new Date(h.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span><br>${esc(h.body).replace(/\n/g, " · ")}</div>`
