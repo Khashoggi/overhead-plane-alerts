@@ -67,3 +67,18 @@ The "Overhead now" pane (right side on wide screens, under the radar on a phone)
 photo of the closest aircraft currently overhead, looked up by its ICAO hex code and
 registration through Planespotters.net's public photo API, with the photographer credited
 and linked. The relay (`api/photo.js` on Vercel, or `/api/photo` from `scanner --serve`) is used if direct requests are blocked.
+
+## Tap a target
+Tap a plane on the radar (or a row in the list) to show its photo and details in the
+side pane. Tap empty radar space or "Show overhead" to go back to the plane overhead.
+
+## Special alerts
+Separate alerts, anywhere within radar range, for emergency squawks (7500 hijack,
+7600 radio failure, 7700 emergency), military aircraft, helicopters, and a watchlist
+of tail numbers, callsigns or hex codes. Each can be switched off in Settings.
+Emergency alerts go to ntfy at top priority.
+
+## Log & stats
+Every alert is logged on the device for 31 days. The Log & stats card shows today,
+yesterday or the last 7 days: how many planes passed overhead, the busiest hour,
+an hour-by-hour bar chart (hover a bar for its count), and the most common types.

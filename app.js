@@ -4,6 +4,7 @@
 const DEFAULTS = {
   lat: null, lon: null,
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30, trails: true, trailSec: 15,
+  alertEmergency: true, alertMilitary: true, alertHeli: true, watchlist: "",
   source: "auto", localUrl: "", relayUrl: "", ntfy: "",
 };
 // Public feeds in the order "Automatic" tries them. The first that answers is remembered.
@@ -144,11 +145,41 @@ function trailDots(list, now, keepMs, stepMs = 1000) {
   }
   return dots;
 }
+const HELI_TYPES = new Set(("H60 S70 R22 R44 R66 AS50 AS55 AS65 EC20 EC30 EC35 EC45 EC55 EC75 H160 B06 B505 B407 B427 B429 B430 " +
+  "B412 B212 B222 B230 UH1 S76 S92 A109 A119 A139 A169 A189 H47 H64 MD60 H500 BK17 NH90 AS32 MI8 KA32 R300 EN48 CABR").split(" "));
+const EMERGENCY_SQUAWKS = { "7500": "hijack", "7600": "radio failure", "7700": "emergency" };
+
+/** Why an aircraft deserves a special alert (or null). Highest priority first. */
+function specialKind(ac, s) {
+  const sq = String(ac.squawk || "");
+  if (s.alertEmergency !== false && (EMERGENCY_SQUAWKS[sq] || (ac.emergency && ac.emergency !== "none"))) {
+    const what = EMERGENCY_SQUAWKS[sq] || String(ac.emergency).replace(/_/g, " ");
+    return { kind: "emergency", label: `EMERGENCY${sq && EMERGENCY_SQUAWKS[sq] ? " " + sq : ""} (${what})`, emoji: "🚨", tag: "rotating_light", priority: 5 };
+  }
+  const watch = String(s.watchlist || "").toUpperCase().split(/[\s,;]+/).filter(Boolean);
+  const ids = [ac.r, (ac.flight || "").trim(), ac.hex].filter(Boolean).map(x => String(x).toUpperCase());
+  if (watch.length && ids.some(id => watch.includes(id))) return { kind: "watch", label: "Watchlist", emoji: "⭐", tag: "star", priority: 4 };
+  if (s.alertMilitary !== false && (ac.dbFlags & 1)) return { kind: "military", label: "Military", emoji: "🎖", tag: "military_helmet", priority: 4 };
+  if (s.alertHeli !== false && (ac.category === "A7" || HELI_TYPES.has(ac.t))) return { kind: "heli", label: "Helicopter", emoji: "🚁", tag: "helicopter", priority: 4 };
+  return null;
+}
+
+/** Summaries for the daily log: hourly counts and most common types. */
+function logStats(entries) {
+  const hours = Array(24).fill(0), types = new Map();
+  for (const e of entries) {
+    hours[new Date(e.t).getHours()]++;
+    const k = e.type || "Unknown";
+    types.set(k, (types.get(k) || 0) + 1);
+  }
+  return { total: entries.length, hours, topTypes: [...types].sort((a, b) => b[1] - a[1]).slice(0, 5) };
+}
+
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compass = deg => COMPASS[Math.round(deg / 45) % 8];
 
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots, specialKind, logStats };
 }
 
 /* ---------- browser app ---------- */
@@ -158,7 +189,9 @@ if (typeof window !== "undefined") (function app() {
   let settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("overhead.settings") || "{}"));
   let seen = JSON.parse(localStorage.getItem("overhead.seen") || "{}");
   let history = JSON.parse(localStorage.getItem("overhead.history") || "[]");
+  const seenSpecial = JSON.parse(localStorage.getItem("overhead.seenSpecial") || "{}");
   let planes = [];
+  let planeXY = [], selectedHex = null;   // tap-to-select on the radar
   // Breadcrumb trails: hex -> [{t, lat, lon}], kept for settings.trailSec seconds.
   const trails = new Map();
   function recordTrails() {
@@ -202,6 +235,8 @@ if (typeof window !== "undefined") (function app() {
     $("lat").value = settings.lat ?? ""; $("lon").value = settings.lon ?? "";
     $("radius").value = settings.radiusNm; $("maxAlt").value = settings.maxAltFt;
     $("viewR").value = settings.viewNm; $("cooldown").value = settings.cooldownMin;
+    $("alertEmergency").checked = settings.alertEmergency !== false; $("alertMilitary").checked = settings.alertMilitary !== false;
+    $("alertHeli").checked = settings.alertHeli !== false; $("watchlist").value = settings.watchlist || "";
     $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
@@ -212,6 +247,8 @@ if (typeof window !== "undefined") (function app() {
       lat: num("lat", null), lon: num("lon", null),
       radiusNm: num("radius", DEFAULTS.radiusNm), maxAltFt: num("maxAlt", DEFAULTS.maxAltFt),
       viewNm: num("viewR", DEFAULTS.viewNm), cooldownMin: num("cooldown", DEFAULTS.cooldownMin),
+      alertEmergency: $("alertEmergency").checked, alertMilitary: $("alertMilitary").checked,
+      alertHeli: $("alertHeli").checked, watchlist: $("watchlist").value.trim(),
       trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
       source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
     };
@@ -256,7 +293,7 @@ if (typeof window !== "undefined") (function app() {
     updateNotifBtn();
   };
 
-  async function sendAlert(d) {
+  async function sendAlert(d, special) {
     if ("Notification" in window && Notification.permission === "granted") {
       const opts = { body: d.body, icon: "icon-192.png", badge: "icon-192.png", tag: d.title, data: { url: d.link } };
       try {
@@ -267,10 +304,12 @@ if (typeof window !== "undefined") (function app() {
     if (settings.ntfy) {
       fetch(`https://ntfy.sh/${encodeURIComponent(settings.ntfy)}`, {
         method: "POST", body: d.body,
-        headers: { Title: d.title, Tags: "airplane", Click: d.link },
+        // header values must be plain ASCII: drop emoji from the title
+        headers: { Title: d.title.replace(/[^\x20-\x7E]/g, "").trim(), Tags: special ? `${special.tag},airplane` : "airplane",
+                   Priority: String(special ? special.priority : 3), Click: d.link },
       }).catch(e => console.warn("ntfy failed", e));
     }
-    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    if (navigator.vibrate) navigator.vibrate(special && special.kind === "emergency" ? [400, 100, 400, 100, 400] : [200, 100, 200]);
   }
   $("testBtn").onclick = () => sendAlert({
     title: "UAL1234 overhead", link: "https://globe.adsb.lol/",
@@ -368,13 +407,33 @@ if (typeof window !== "undefined") (function app() {
       recordTrails();
       const due = dueAlerts(planes, seen, settings.cooldownMin, Date.now());
       localStorage.setItem("overhead.seen", JSON.stringify(seen));
+      const logEntry = (p, d, kind) => history.unshift({ t: Date.now(), title: d.title, body: d.body, link: d.link,
+        kind, hex: p.ac.hex, r: p.ac.r, cs: (p.ac.flight || "").trim(), type: p.ac.t, alt: p.alt });
       for (const p of due) {
         await enrich(p.ac);
-        const d = describe(p);
-        history.unshift({ t: Date.now(), title: d.title, body: d.body, link: d.link });
-        sendAlert(d);
+        const d = describe(p), sp = specialKind(p.ac, settings);
+        if (sp) d.title = `${sp.emoji} ${d.title} · ${sp.label}`;
+        logEntry(p, d, "overhead");
+        sendAlert(d, sp);
       }
-      history = history.slice(0, 100);
+      // special alerts fire anywhere within radar range, once per aircraft per cooldown
+      const now = Date.now();
+      for (const p of planes) {
+        if (p.dist > settings.viewNm || p.overhead) continue;
+        const sp = specialKind(p.ac, settings);
+        if (!sp) continue;
+        const key = `${sp.kind}:${p.ac.hex}`;
+        if (now - (seenSpecial[key] || 0) < settings.cooldownMin * 60000) continue;
+        seenSpecial[key] = now;
+        await enrich(p.ac);
+        const d = describe(p);
+        d.title = `${sp.emoji} ${sp.label}: ${p.ac.r || d.callsign} ${p.dist.toFixed(1)} nm ${compass(p.brg)}`;
+        logEntry(p, d, sp.kind);
+        sendAlert(d, sp);
+      }
+      for (const k of Object.keys(seenSpecial)) if (now - seenSpecial[k] > settings.cooldownMin * 60000) delete seenSpecial[k];
+      localStorage.setItem("overhead.seenSpecial", JSON.stringify(seenSpecial));
+      history = history.filter(h => now - h.t < 31 * 86400000).slice(0, 5000);
       localStorage.setItem("overhead.history", JSON.stringify(history));
       const n = planes.filter(p => p.overhead).length;
       setStatus(`Live via ${activeSource} · ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`, "live");
@@ -412,7 +471,7 @@ if (typeof window !== "undefined") (function app() {
     const shown = planes.filter(p => p.dist <= settings.viewNm).slice(0, 30);
     $("list").innerHTML = shown.length ? shown.map(p => {
       const d = describe(p);
-      return `<div class="plane${p.overhead ? " over" : ""}">
+      return `<div class="plane${p.overhead ? " over" : ""}${p.ac.hex === selectedHex ? " sel" : ""}" data-hex="${esc(p.ac.hex || "")}">
         <div><div class="cs"><a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(d.callsign)}</a>${p.overhead ? '<span class="badge">OVERHEAD</span>' : ""}</div>
         <div class="kind">${esc(d.kind)}</div></div>
         <div class="nums"><div>${esc(d.alt)}</div><div class="kind">${esc(d.speed)} · ${p.dist.toFixed(1)} nm</div></div>
@@ -442,8 +501,12 @@ if (typeof window !== "undefined") (function app() {
   }
   async function renderPhoto() {
     const box = $("photoBody");
-    const p = planes.filter(x => x.overhead).sort((a, b) => a.dist - b.dist)[0];
-    if (!p) { photoShownFor = null; box.innerHTML = '<div class="noimg">No aircraft overhead right now.</div>'; return; }
+    let p = selectedHex && planes.find(x => x.ac.hex === selectedHex);
+    if (selectedHex && !p) selectedHex = null;   // selected plane left the area
+    $("paneTitle").textContent = p ? "Selected aircraft" : "Overhead now";
+    $("paneClear").hidden = !p;
+    if (!p) p = planes.filter(x => x.overhead).sort((a, b) => a.dist - b.dist)[0];
+    if (!p) { photoShownFor = null; box.innerHTML = '<div class="noimg">No aircraft overhead right now.<br>Tap a plane on the radar to see it here.</div>'; return; }
     await enrich(p.ac);
     const d = describe(p);
     const hex = p.ac.hex;
@@ -461,11 +524,51 @@ if (typeof window !== "undefined") (function app() {
     box.innerHTML = img + `<div class="info">${info}</div>`;
   }
 
-  function renderLog() {
-    $("log").innerHTML = history.length ? history.slice(0, 50).map(h =>
-      `<div><b>${esc(h.title)}</b> <span class="muted">${new Date(h.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span><br>${esc(h.body).replace(/\n/g, " · ")}</div>`
-    ).join("") : '<div class="muted">No alerts yet.</div>';
+  function select(hex) {
+    selectedHex = hex || null; draw(); renderPhoto(); renderList();
+    if (hex && window.matchMedia("(max-width: 999px)").matches) $("photoPane").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
+  $("radar").addEventListener("click", e => {
+    const c = $("radar"), r = c.getBoundingClientRect();
+    const x = (e.clientX - r.left) * (c.width / r.width), y = (e.clientY - r.top) * (c.height / r.height);
+    let best = null, bestD = 60;   // tap tolerance in canvas pixels
+    for (const pt of planeXY) { const d = Math.hypot(pt.x - x, pt.y - y); if (d < bestD) { bestD = d; best = pt; } }
+    select(best ? best.hex : null);
+  });
+  $("list").addEventListener("click", e => {
+    if (e.target.closest("a")) return;
+    const row = e.target.closest("[data-hex]"); if (row) select(row.dataset.hex);
+  });
+  $("paneClear").onclick = () => select(null);
+
+  function logRange() {
+    const v = $("logRange").value, d0 = new Date(); d0.setHours(0, 0, 0, 0);
+    const day = 86400000, start = d0.getTime();
+    return v === "yesterday" ? [start - day, start] : v === "week" ? [start - 6 * day, Infinity] : [start, Infinity];
+  }
+  const hourName = h => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric" });
+  function renderLog() {
+    const [from, to] = logRange();
+    const entries = history.filter(h => h.t >= from && h.t < to);
+    const over = entries.filter(h => (h.kind || "overhead") === "overhead");
+    const st = logStats(over);
+    const max = Math.max(1, ...st.hours);
+    const busiest = st.total ? st.hours.indexOf(Math.max(...st.hours)) : -1;
+    const specials = entries.length - over.length;
+    $("logSummary").textContent = st.total
+      ? `${st.total} plane${st.total === 1 ? "" : "s"} overhead · busiest hour ${hourName(busiest)}–${hourName((busiest + 1) % 24)}` +
+        (specials ? ` · ${specials} special alert${specials === 1 ? "" : "s"}` : "")
+      : (specials ? `${specials} special alert${specials === 1 ? "" : "s"}, no planes overhead yet` : "No planes overhead in this period yet.");
+    $("hourBars").innerHTML = st.hours.map((n, h) =>
+      `<div class="hb" title="${hourName(h)}: ${n} plane${n === 1 ? "" : "s"}"><i style="height:${n ? Math.max(4, (n / max) * 100) : 0}%"></i></div>`).join("");
+    $("hourAxis").hidden = $("hourBars").hidden = !st.total;
+    $("topTypes").innerHTML = st.topTypes.map(([t, n]) =>
+      `<div class="tt"><span>${esc(TYPE_NAMES[t] ? `${t} – ${TYPE_NAMES[t]}` : t)}</span><span class="ttbar"><i style="width:${(n / st.topTypes[0][1]) * 100}%"></i></span><b>${n}</b></div>`).join("");
+    $("log").innerHTML = entries.length ? entries.slice(0, 200).map(h =>
+      `<div class="${h.kind && h.kind !== "overhead" ? "special " + h.kind : ""}"><b>${esc(h.title)}</b> <span class="muted">${new Date(h.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span><br>${esc(h.body).replace(/\n/g, " · ")}</div>`
+    ).join("") : '<div class="muted">No alerts in this period.</div>';
+  }
+  $("logRange").onchange = renderLog;
 
   function draw() {
     const c = $("radar"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
@@ -475,7 +578,20 @@ if (typeof window !== "undefined") (function app() {
     g.strokeStyle = col("--line"); g.lineWidth = 2; g.fillStyle = col("--muted"); g.font = "24px -apple-system, sans-serif";
     for (let i = 1; i <= 4; i++) { g.beginPath(); g.arc(C, C, (R * i) / 4, 0, 2 * Math.PI); g.stroke(); }
     g.beginPath(); g.moveTo(C - R, C); g.lineTo(C + R, C); g.moveTo(C, C - R); g.lineTo(C, C + R); g.stroke();
-    g.textAlign = "center"; g.fillText("N", C, 24); g.fillText(`${settings.viewNm} nm`, C + R - 40, C - 10);
+    // compass markers and range-ring distances
+    g.font = "bold 26px -apple-system, sans-serif"; g.fillStyle = col("--text"); g.textBaseline = "middle"; g.textAlign = "center";
+    g.fillText("N", C, 14); g.fillText("S", C, W - 12); g.fillText("E", W - 12, C); g.fillText("W", 12, C);
+    g.font = "20px -apple-system, sans-serif"; g.fillStyle = col("--muted"); g.textAlign = "left"; g.textBaseline = "alphabetic";
+    const fmtNm = v => (Math.round(v * 10) / 10).toString();
+    for (let i = 1; i <= 4; i++) {           // labels along the NE diagonal, clear of the N/E axes
+      const rr = (R * i) / 4, a = -Math.PI / 4;
+      g.fillText(`${fmtNm((settings.viewNm * i) / 4)}${i === 4 ? " nm" : ""}`, C + rr * Math.cos(a) + 4, C + rr * Math.sin(a) - 4);
+    }
+    for (let d = 0; d < 360; d += 30) {      // tick marks every 30 degrees on the outer ring
+      if (d % 90 === 0) continue;
+      const a = (d - 90) * Math.PI / 180;
+      g.beginPath(); g.moveTo(C + (R - 10) * Math.cos(a), C + (R - 10) * Math.sin(a)); g.lineTo(C + R * Math.cos(a), C + R * Math.sin(a)); g.stroke();
+    }
     // overhead zone
     const zr = Math.min(1, settings.radiusNm / settings.viewNm) * R;
     g.fillStyle = "rgba(245,184,75,0.10)"; g.strokeStyle = col("--warn");
@@ -552,11 +668,16 @@ if (typeof window !== "undefined") (function app() {
       g.globalAlpha = 1;
     }
     // planes
+    planeXY = [];
     for (const p of planes) {
       if (p.dist > settings.viewNm) continue;
       const rr = (p.dist / settings.viewNm) * R, a = (p.brg - 90) * Math.PI / 180;
       const x = C + rr * Math.cos(a), y = C + rr * Math.sin(a);
       const color = p.overhead ? col("--warn") : col("--text");
+      planeXY.push({ hex: p.ac.hex, x, y });
+      if (p.ac.hex && p.ac.hex === selectedHex) {   // selected target ring
+        g.strokeStyle = "#ffffff"; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 30, 0, 2 * Math.PI); g.stroke(); g.lineWidth = 2;
+      }
       g.save(); g.translate(x, y); g.rotate(((p.ac.track ?? p.ac.true_heading ?? 0) * Math.PI) / 180);
       g.fillStyle = color; g.beginPath();
       g.moveTo(0, -18); g.lineTo(12, 14); g.lineTo(0, 7); g.lineTo(-12, 14); g.closePath(); g.fill(); g.restore();

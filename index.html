@@ -54,11 +54,28 @@
   .plane .kind { color: var(--muted); font-size: 13px; }
   .plane .nums { text-align: right; font-variant-numeric: tabular-nums; }
   .plane.over .cs { color: var(--warn); }
+  .plane { cursor: pointer; }
+  .plane.sel { background: rgba(255,255,255,0.05); border-radius: 8px; }
+  #radar { cursor: pointer; }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--warn); color: #241600; margin-left: 6px; font-weight: 700; }
   .muted { color: var(--muted); font-size: 13px; }
+  .chk { display: flex; align-items: center; gap: 6px; color: var(--text); margin: 4px 0; font-size: 14px; }
+  .chk input { width: auto; }
+  .hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 70px; align-items: end; margin-top: 10px;
+           border-bottom: 1px solid var(--line); }
+  .hours .hb { height: 100%; display: flex; align-items: end; cursor: default; }
+  .hours .hb:hover { background: rgba(255,255,255,0.04); }
+  .hours i { display: block; width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; }
+  .hoursAxis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .tt { display: grid; grid-template-columns: minmax(0, 1fr) 90px 28px; gap: 8px; align-items: center; font-size: 13px; padding: 2px 0; }
+  .tt span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ttbar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .ttbar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+  .tt b { text-align: right; font-variant-numeric: tabular-nums; }
   details summary { cursor: pointer; font-weight: 600; }
   .log { max-height: 220px; overflow: auto; }
   .log div { padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .log div.emergency b { color: var(--alert); }
   .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
 </style>
 </head>
@@ -84,7 +101,7 @@
   </div>
 
   <aside id="photoPane" class="card">
-    <b>Overhead now</b>
+    <div class="row" style="justify-content:space-between"><b id="paneTitle">Overhead now</b><button id="paneClear" hidden style="padding:4px 10px;font-size:13px">Show overhead</button></div>
     <div id="photoBody" style="margin-top:10px"><div class="noimg">No aircraft overhead right now.</div></div>
   </aside>
 
@@ -114,6 +131,14 @@
           <input id="trails" type="checkbox" style="width:auto"> Breadcrumb trails</label></div>
         <div><label for="trailSec">Trail length (seconds)</label><input id="trailSec" type="number" step="5" min="3" max="300"></div>
       </div>
+      <label>Special alerts (anywhere on the radar, not just overhead)</label>
+      <div class="row" style="gap:14px">
+        <label class="chk"><input id="alertEmergency" type="checkbox"> Emergency squawks (7500/7600/7700)</label>
+        <label class="chk"><input id="alertMilitary" type="checkbox"> Military</label>
+        <label class="chk"><input id="alertHeli" type="checkbox"> Helicopters</label>
+      </div>
+      <label for="watchlist">Watchlist: tail numbers, callsigns or hex codes (comma separated)</label>
+      <input id="watchlist" placeholder="N12345, UAL1, A1B2C3" autocapitalize="characters" autocorrect="off">
       <label for="source">Data source</label>
       <select id="source">
         <option value="auto">Automatic (relay if set, then first feed that works)</option>
@@ -138,7 +163,16 @@
   </div>
 
   <div class="card">
-    <b>Alert history</b>
+    <div class="row" style="justify-content:space-between">
+      <b>Log &amp; stats</b>
+      <select id="logRange" style="width:auto;padding:5px 8px">
+        <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">Last 7 days</option>
+      </select>
+    </div>
+    <div id="logSummary" class="muted" style="margin-top:6px"></div>
+    <div id="hourBars" class="hours" role="img" aria-label="Planes overhead by hour of day"></div>
+    <div id="hourAxis" class="hoursAxis"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>11 PM</span></div>
+    <div id="topTypes" style="margin:8px 0"></div>
     <div id="log" class="log"><div class="muted">No alerts yet.</div></div>
   </div>
 </main>
