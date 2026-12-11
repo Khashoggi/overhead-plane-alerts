@@ -93,6 +93,11 @@
         <div><label for="viewR">Radar range (nm)</label><input id="viewR" type="number" step="1" min="2" max="40"></div>
         <div><label for="cooldown">Re-alert same plane after (min)</label><input id="cooldown" type="number" step="5" min="1"></div>
       </div>
+      <div class="grid2">
+        <div><label for="trails" style="display:flex;align-items:center;gap:8px;color:var(--text);margin-top:14px">
+          <input id="trails" type="checkbox" style="width:auto"> Breadcrumb trails</label></div>
+        <div><label for="trailSec">Trail length (seconds)</label><input id="trailSec" type="number" step="5" min="3" max="300"></div>
+      </div>
       <label for="source">Data source</label>
       <select id="source">
         <option value="auto">Automatic (relay if set, then first feed that works)</option>

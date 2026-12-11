@@ -56,3 +56,8 @@ OurAirports dataset (large and medium airports, plus small ones with an ICAO or 
 VORs, VOR-DMEs, VORTACs, TACANs, DMEs and NDBs within radar range are drawn in orange
 with chart-style symbols (hexagon = VOR, boxed = with DME, tabs = VORTAC/TACAN,
 dotted ring = NDB, square = DME) and their identifier. Data: `navaids.json`, from OurAirports (public domain).
+
+## Breadcrumb trails
+Each aircraft leaves a fading dot trail of its recent positions (default 15 seconds).
+Turn it on or off, or change its length, in Settings. While trails are on, the app
+refreshes every 3 seconds instead of 10.

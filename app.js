@@ -3,7 +3,7 @@
 
 const DEFAULTS = {
   lat: null, lon: null,
-  radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30,
+  radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30, trails: true, trailSec: 15,
   source: "auto", localUrl: "", relayUrl: "", ntfy: "",
 };
 // Public feeds in the order "Automatic" tries them. The first that answers is remembered.
@@ -14,6 +14,7 @@ const SOURCES = {
   "opensky": null, // special-cased: different format and a small free quota
 };
 const POLL_MS = 10000;
+const TRAIL_POLL_MS = 3000; // faster updates while breadcrumb trails are on
 const OPENSKY_POLL_MS = 240000; // anonymous OpenSky allows ~400 requests/day
 
 /** Convert an OpenSky /states/all response into readsb-style aircraft objects. */
@@ -138,6 +139,23 @@ if (typeof window !== "undefined") (function app() {
   let seen = JSON.parse(localStorage.getItem("overhead.seen") || "{}");
   let history = JSON.parse(localStorage.getItem("overhead.history") || "[]");
   let planes = [];
+  // Breadcrumb trails: hex -> [{t, lat, lon}], kept for settings.trailSec seconds.
+  const trails = new Map();
+  function recordTrails() {
+    const now = Date.now(), keep = (settings.trailSec || 15) * 1000;
+    for (const p of planes) {
+      const key = p.ac.hex; if (!key) continue;
+      const t = now - (p.ac.seen_pos || 0) * 1000;
+      const list = trails.get(key) || [];
+      const last = list[list.length - 1];
+      if (!last || last.lat !== p.ac.lat || last.lon !== p.ac.lon) list.push({ t, lat: p.ac.lat, lon: p.ac.lon });
+      trails.set(key, list);
+    }
+    for (const [k, list] of trails) {
+      while (list.length && now - list[0].t > keep) list.shift();
+      if (!list.length) trails.delete(k);
+    }
+  }
   let airports = [];
   fetch("aircraft_types.json").then(r => r.json()).then(t => { setTypeNames(t); renderList(); }).catch(() => {});
   let navaids = [];
@@ -163,6 +181,7 @@ if (typeof window !== "undefined") (function app() {
     $("lat").value = settings.lat ?? ""; $("lon").value = settings.lon ?? "";
     $("radius").value = settings.radiusNm; $("maxAlt").value = settings.maxAltFt;
     $("viewR").value = settings.viewNm; $("cooldown").value = settings.cooldownMin;
+    $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
   }
@@ -172,6 +191,7 @@ if (typeof window !== "undefined") (function app() {
       lat: num("lat", null), lon: num("lon", null),
       radiusNm: num("radius", DEFAULTS.radiusNm), maxAltFt: num("maxAlt", DEFAULTS.maxAltFt),
       viewNm: num("viewR", DEFAULTS.viewNm), cooldownMin: num("cooldown", DEFAULTS.cooldownMin),
+      trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
       source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
     };
     localStorage.setItem("overhead.settings", JSON.stringify(settings));
@@ -179,6 +199,7 @@ if (typeof window !== "undefined") (function app() {
   fillForm();
   if (settings.lat == null) $("settingsBox").open = true;
 
+  $("trails").onchange = () => { readForm(); draw(); if (running) schedule(); };
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
   $("saveBtn").onclick = () => {
     readForm(); $("saved").textContent = "Saved"; setTimeout(() => ($("saved").textContent = ""), 1500);
@@ -314,7 +335,7 @@ if (typeof window !== "undefined") (function app() {
     clearTimeout(timer);
     if (!running) return;
     timer = setTimeout(async () => { await poll(); schedule(); },
-      activeSource === "opensky" ? OPENSKY_POLL_MS : POLL_MS);
+      activeSource === "opensky" ? OPENSKY_POLL_MS : settings.trails ? TRAIL_POLL_MS : POLL_MS);
   }
 
   async function poll() {
@@ -323,6 +344,7 @@ if (typeof window !== "undefined") (function app() {
     }
     try {
       planes = classify(await fetchAircraft(), settings);
+      recordTrails();
       const due = dueAlerts(planes, seen, settings.cooldownMin, Date.now());
       localStorage.setItem("overhead.seen", JSON.stringify(seen));
       for (const p of due) {
@@ -440,6 +462,23 @@ if (typeof window !== "undefined") (function app() {
       ? "Nearest airports: " + near.slice(0, 3).map(a => `${a.code} ${a.dist.toFixed(1)} nm ${compass(a.brg)}`).join(" · ")
       : (airports.length && settings.lat != null ? `No airports within ${Math.round(settings.viewNm * 1.5)} nm` : "");
     g.lineWidth = 2;
+    // breadcrumb trails (older dots fade out)
+    if (settings.trails !== false && settings.lat != null) {
+      const now = Date.now(), keep = (settings.trailSec || 15) * 1000;
+      const overheadHex = new Set(planes.filter(p => p.overhead).map(p => p.ac.hex));
+      for (const [hex, list] of trails) {
+        g.fillStyle = overheadHex.has(hex) ? col("--warn") : col("--text");
+        for (const pt of list.slice(0, -1)) {
+          const age = now - pt.t; if (age > keep) continue;
+          const d = distanceNm(settings.lat, settings.lon, pt.lat, pt.lon);
+          if (d > settings.viewNm) continue;
+          const rr = (d / settings.viewNm) * R, a = (bearingDeg(settings.lat, settings.lon, pt.lat, pt.lon) - 90) * Math.PI / 180;
+          g.globalAlpha = 0.25 + 0.6 * (1 - age / keep);
+          g.beginPath(); g.arc(C + rr * Math.cos(a), C + rr * Math.sin(a), 4, 0, 2 * Math.PI); g.fill();
+        }
+      }
+      g.globalAlpha = 1;
+    }
     // planes
     for (const p of planes) {
       if (p.dist > settings.viewNm) continue;
