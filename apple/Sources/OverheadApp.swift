@@ -10,16 +10,17 @@ struct OverheadApp: App {
     init() { NotificationBridge.shared.setUp() }
 
     var body: some Scene {
-        WindowGroup {
-            RootView()
-                #if os(macOS)
-                .frame(minWidth: 420, minHeight: 600)
-                #endif
-        }
         #if os(macOS)
+        WindowGroup {
+            RootView().frame(minWidth: 420, minHeight: 600)
+        }
         .defaultSize(width: 1240, height: 900)
         Settings {
             ServerSettingsView(isFirstRun: false).padding(20).frame(width: 480)
+        }
+        #else
+        WindowGroup {
+            RootView()
         }
         #endif
     }
