@@ -243,6 +243,16 @@ class RelayHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
+        if url.path.rstrip("/") == "/api/metar":
+            q = urllib.parse.parse_qs(url.query)
+            try:
+                lat, lon = float(q["lat"][0]), float(q["lon"][0])
+                bbox = ",".join(f"{v:.2f}" for v in (lat - 1, lon - 1, lat + 1, lon + 1))
+                return self._json(200, http_get_json(f"https://aviationweather.gov/api/data/metar?bbox={bbox}&format=json"))
+            except (KeyError, ValueError):
+                return self._json(400, {"error": "need lat, lon"})
+            except Exception as e:
+                return self._json(502, {"error": str(e)})
         if url.path.rstrip("/") == "/api/photo":
             return self._photo(urllib.parse.parse_qs(url.query))
         if url.path.rstrip("/") != "/api/aircraft":

@@ -4,7 +4,7 @@
 const DEFAULTS = {
   lat: null, lon: null,
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30, trails: true, trailSec: 15,
-  approach: true, approachSec: 60, mapUnderlay: true, weather: true,
+  approach: true, approachSec: 60, mapUnderlay: true, weather: true, clouds: true, cloudMaxFt: 8000,
   sweep: !(typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches),
   alertEmergency: true, alertMilitary: true, alertHeli: true, watchlist: "",
   source: "auto", localUrl: "", relayUrl: "", ntfy: "",
@@ -182,6 +182,21 @@ function approachOf(ac, lat, lon) {
   return { t, d: Math.hypot(cx, cy), lat: lat + cy / 60, lon: lon + cx / kx };
 }
 
+/** Nearest METAR station (with an observation) to lat/lon from an aviationweather.gov JSON array. */
+function nearestMetar(list, lat, lon) {
+  return (list || []).filter(m => typeof m.lat === "number" && m.rawOb)
+    .map(m => ({ m, d: distanceNm(lat, lon, m.lat, m.lon) })).sort((a, b) => a.d - b.d)[0] || null;
+}
+const COVER_RANK = { SKC: 0, CLR: 0, NSC: 0, NCD: 0, CAVOK: 0, FEW: 1, SCT: 2, BKN: 3, OVC: 4, OVX: 4, VV: 4 };
+/** Cloud picture from a METAR: the densest layer with a base at or below maxFt. */
+function cloudState(metar, maxFt) {
+  const layers = ((metar && metar.clouds) || []).filter(c => c && c.cover)
+    .map(c => ({ cover: c.cover, base: typeof c.base === "number" ? c.base : null }));
+  const low = layers.filter(c => COVER_RANK[c.cover] > 0 && (c.base == null || c.base <= maxFt));
+  const rank = low.reduce((r, c) => Math.max(r, COVER_RANK[c.cover] ?? 0), 0);
+  return { level: ["clear", "few", "sct", "bkn", "ovc"][rank], layers, low };
+}
+
 /** Summaries for the daily log: hourly counts and most common types. */
 function logStats(entries) {
   const hours = Array(24).fill(0), types = new Map();
@@ -197,7 +212,7 @@ const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compass = deg => COMPASS[Math.round(deg / 45) % 8];
 
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots, specialKind, logStats, approachOf };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots, specialKind, logStats, approachOf, nearestMetar, cloudState };
 }
 
 /* ---------- browser app ---------- */
@@ -256,7 +271,8 @@ if (typeof window !== "undefined") (function app() {
     $("alertEmergency").checked = settings.alertEmergency !== false; $("alertMilitary").checked = settings.alertMilitary !== false;
     $("alertHeli").checked = settings.alertHeli !== false; $("watchlist").value = settings.watchlist || "";
     $("approach").checked = settings.approach !== false; $("approachSec").value = settings.approachSec ?? DEFAULTS.approachSec;
-    $("mapUnderlay").checked = settings.mapUnderlay !== false; $("weather").checked = settings.weather !== false; $("sweep_on").checked = settings.sweep !== false;
+    $("mapUnderlay").checked = settings.mapUnderlay !== false; $("weather").checked = settings.weather !== false;
+    $("clouds_on").checked = settings.clouds !== false; $("cloudMaxFt").value = settings.cloudMaxFt ?? DEFAULTS.cloudMaxFt; $("sweep_on").checked = settings.sweep !== false;
     $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
@@ -270,7 +286,8 @@ if (typeof window !== "undefined") (function app() {
       alertEmergency: $("alertEmergency").checked, alertMilitary: $("alertMilitary").checked,
       alertHeli: $("alertHeli").checked, watchlist: $("watchlist").value.trim(),
       approach: $("approach").checked, approachSec: Math.max(10, num("approachSec", DEFAULTS.approachSec)),
-      mapUnderlay: $("mapUnderlay").checked, weather: $("weather").checked, sweep: $("sweep_on").checked,
+      mapUnderlay: $("mapUnderlay").checked, weather: $("weather").checked,
+      clouds: $("clouds_on").checked, cloudMaxFt: Math.max(500, num("cloudMaxFt", DEFAULTS.cloudMaxFt)), sweep: $("sweep_on").checked,
       trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
       source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
     };
@@ -280,13 +297,15 @@ if (typeof window !== "undefined") (function app() {
   if (settings.lat == null) $("settingsBox").open = true;
 
   $("sweep_on").onchange = () => { readForm(); startSweep(); };
+  $("clouds_on").onchange = () => { readForm(); refreshMetar(true); setupClouds(); };
+  $("cloudMaxFt").onchange = () => { readForm(); setupClouds(); };
   $("weather").onchange = () => { readForm(); draw(); };
   $("mapUnderlay").onchange = () => { readForm(); draw(); };
   $("trails").onchange = () => { readForm(); draw(); if (running) schedule(); };
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
   $("saveBtn").onclick = () => {
     readForm(); $("saved").textContent = "Saved"; setTimeout(() => ($("saved").textContent = ""), 1500);
-    draw(); if (running) poll().then(schedule);
+    draw(); refreshMetar(true); if (running) poll().then(schedule);
   };
   $("locBtn").onclick = () => {
     if (!navigator.geolocation) return alert("Location isn't available in this browser.");
@@ -490,13 +509,13 @@ if (typeof window !== "undefined") (function app() {
   let running = false;
   $("startBtn").onclick = async () => {
     if (running) {
-      running = false; clearTimeout(timer); startSweep();
+      running = false; clearTimeout(timer); startSweep(); startClouds();
       $("startBtn").textContent = "Start watching"; setStatus("Paused");
       if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
       return;
     }
     readForm();
-    running = true; startSweep();
+    running = true; startSweep(); startClouds();
     $("startBtn").textContent = "Stop";
     await poll(); schedule();
     try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
@@ -756,6 +775,94 @@ if (typeof window !== "undefined") (function app() {
     drawTiles(g, C, R, 7, 512, 0.7, wxImg);
   }
 
+  // Cloud layer from the nearest METAR: drifting clouds for FEW/SCT/BKN layers below cloudMaxFt,
+  // a see-through overcast sheet for OVC. Drawn on its own canvas between the radar and the sweep.
+  let metar = null, metarFetched = 0;
+  async function refreshMetar(force) {
+    if (settings.clouds === false || settings.lat == null) return;
+    if (!force && Date.now() - metarFetched < 15 * 60000) return;
+    metarFetched = Date.now();
+    const box = [settings.lat - 1, settings.lon - 1, settings.lat + 1, settings.lon + 1].map(v => v.toFixed(2)).join(",");
+    try {
+      const list = await tryJSON([`https://aviationweather.gov/api/data/metar?bbox=${box}&format=json`,
+        relayBase() && `${relayBase()}/api/metar?lat=${settings.lat.toFixed(3)}&lon=${settings.lon.toFixed(3)}`].filter(Boolean));
+      const n = nearestMetar(list, settings.lat, settings.lon);
+      metar = n ? { ...n.m, dist: n.d } : null;
+    } catch { metarFetched = Date.now() - 13 * 60000; }   // retry in ~2 minutes
+    setupClouds();
+  }
+  const cloudSprites = (() => {
+    if (typeof document === "undefined") return [];
+    const out = [];
+    for (let v = 0; v < 4; v++) {
+      const c = document.createElement("canvas"); c.width = c.height = 240;
+      const g = c.getContext("2d");
+      const puffs = 5 + v * 2;
+      for (let i = 0; i < puffs; i++) {
+        const a = (i / puffs) * 2 * Math.PI + v, r = 30 + ((i * 37 + v * 13) % 40);
+        const x = 120 + Math.cos(a) * (35 + (i % 3) * 12), y = 120 + Math.sin(a) * (22 + (i % 2) * 10);
+        const grad = g.createRadialGradient(x, y, 0, x, y, r);
+        grad.addColorStop(0, "rgba(255,255,255,0.55)"); grad.addColorStop(0.6, "rgba(235,240,248,0.3)"); grad.addColorStop(1, "rgba(235,240,248,0)");
+        g.fillStyle = grad; g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.fill();
+      }
+      out.push(c);
+    }
+    return out;
+  })();
+  let clouds = [], cloudLevel = "clear", cloudFrame = null, cloudLast = 0;
+  function setupClouds() {
+    const st = metar ? cloudState(metar, settings.cloudMaxFt || 8000) : { level: "clear", layers: [], low: [] };
+    if (st.level !== cloudLevel || !clouds.length) {
+      cloudLevel = st.level;
+      const count = { clear: 0, few: 8, sct: 24, bkn: 64, ovc: 10 }[cloudLevel];   // ~1/3 are inside the radar at any moment
+      const W = 1040, span = W + 400;
+      clouds = Array.from({ length: count }, (_, i) => ({
+        x: Math.random() * span - 200, y: Math.random() * span - 200,
+        s: (cloudLevel === "ovc" ? 2.2 : 0.8) + Math.random() * 0.8, v: i % cloudSprites.length,
+      }));
+    }
+    renderMetarLine(st);
+    startClouds();
+  }
+  function renderMetarLine(st) {
+    const el = $("metarLine");
+    if (settings.clouds === false || !metar) { el.textContent = ""; return; }
+    const fmt = c => `${c.cover}${c.base != null ? " " + c.base.toLocaleString("en-US") : ""}`;
+    const sky = st.layers.length ? st.layers.map(fmt).join(" · ") : "sky clear";
+    const wind = metar.wdir != null && metar.wspd != null ? ` · wind ${metar.wdir === "VRB" ? "VRB" : String(metar.wdir).padStart(3, "0") + "°"} ${metar.wspd} kt` : "";
+    const t = metar.obsTime ? new Date(metar.obsTime * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+    el.textContent = `${metar.icaoId} ${t}: ${sky}${wind} · clouds shown below ${(settings.cloudMaxFt || 8000).toLocaleString("en-US")} ft`;
+    el.title = metar.rawOb || "";
+  }
+  function startClouds() {
+    cancelAnimationFrame(cloudFrame);
+    const c = $("clouds"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
+    const on = settings.clouds !== false && cloudLevel !== "clear";
+    if (!on) { g.clearRect(0, 0, W, W); return; }
+    // drift toward where the wind blows (METAR gives where it comes from)
+    const from = typeof metar?.wdir === "number" ? metar.wdir : 250;
+    const kt = typeof metar?.wspd === "number" ? metar.wspd : 6;
+    const dir = (from + 180) * Math.PI / 180, speed = 6 + kt * 1.2;   // canvas px per second (stylised)
+    const vx = Math.sin(dir) * speed, vy = -Math.cos(dir) * speed, span = W + 400;
+    const paint = now => {
+      const dt = cloudLast ? Math.min(0.1, (now - cloudLast) / 1000) : 0; cloudLast = now;
+      g.clearRect(0, 0, W, W);
+      g.save(); g.beginPath(); g.arc(C, C, R, 0, 2 * Math.PI); g.clip();
+      if (cloudLevel === "ovc") { g.fillStyle = "rgba(205, 214, 228, 0.22)"; g.fillRect(0, 0, W, W); }
+      g.globalAlpha = cloudLevel === "ovc" ? 0.25 : cloudLevel === "bkn" ? 0.4 : 0.5;
+      for (const cl of clouds) {
+        cl.x = ((cl.x + vx * dt + 200) % span + span) % span - 200;
+        cl.y = ((cl.y + vy * dt + 200) % span + span) % span - 200;
+        const sz = 240 * cl.s;
+        g.drawImage(cloudSprites[cl.v], cl.x - sz / 2, cl.y - sz / 2, sz, sz);
+      }
+      g.restore();
+      if (running && !matchMedia("(prefers-reduced-motion: reduce)").matches) cloudFrame = requestAnimationFrame(paint);
+      else cloudLast = 0;
+    };
+    cloudFrame = requestAnimationFrame(paint);
+  }
+
   // Radar sweep: a rotating beam on its own overlay canvas, so the radar itself isn't redrawn every frame.
   let sweepFrame = null;
   const SWEEP_MS = 5000;   // one rotation (20% slower than the original 4 s)
@@ -803,6 +910,7 @@ if (typeof window !== "undefined") (function app() {
     const col = n => css.getPropertyValue(n).trim();
     g.clearRect(0, 0, W, W);
     if (settings.mapUnderlay !== false && settings.lat != null) drawMap(g, C, R);
+    refreshMetar();
     const showWx = settings.weather !== false && settings.lat != null;
     if (showWx) { refreshWeather(); drawWeather(g, C, R); }
     $("wxCredit").hidden = !(showWx && wx.path);

@@ -108,3 +108,11 @@ Rain and snow radar from RainViewer's free public API (no key) is drawn over the
 refreshed every 10 minutes, with the radar time shown under the display. RainViewer's
 free tiles stop at zoom level 7, so the weather is coarse (about 0.3 nm per pixel) at
 close radar ranges. Toggle it in Settings.
+
+## Clouds from the nearest METAR
+The app reads the latest METAR from the nearest reporting airport (aviationweather.gov, free,
+no key) every 15 minutes and animates the cloud picture on the radar, drifting with the
+reported wind: clear sky shows nothing, FEW shows a few clouds, SCT scattered clouds, BKN many
+more, and OVC a see-through overcast sheet. Only layers based below a set height (default
+8,000 ft) count. All clouds are transparent so everything underneath stays visible. The
+station, time, cloud layers and wind are shown under the radar (hover for the raw METAR).
