@@ -1,0 +1,33 @@
+name: Apple apps
+on:
+  push:
+    paths: ["apple/**", ".github/workflows/apple.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        run: brew install xcodegen && cd apple && xcodegen generate
+      - name: Build iOS app (simulator, unsigned)
+        run: |
+          cd apple
+          xcodebuild -project Overhead.xcodeproj -scheme OverheadiOS -configuration Release \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 25
+          test "${PIPESTATUS[0]}" -eq 0
+      - name: Build Mac app (unsigned)
+        run: |
+          cd apple
+          xcodebuild -project Overhead.xcodeproj -scheme OverheadMac -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 25
+          test "${PIPESTATUS[0]}" -eq 0
+      - name: Package Mac app
+        run: |
+          cd apple/build/Build/Products/Release
+          ditto -c -k --keepParent Overhead.app "$GITHUB_WORKSPACE/Overhead-mac-unsigned.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Overhead-mac-unsigned
+          path: Overhead-mac-unsigned.zip

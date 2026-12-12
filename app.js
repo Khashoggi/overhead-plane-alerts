@@ -250,13 +250,14 @@ if (typeof window !== "undefined") (function app() {
   fetch("airports.json").then(r => r.json()).then(a => { airports = a; draw(); }).catch(() => {});
   let timer = null, wakeLock = null, swReg = null;
 
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").then(r => (swReg = r)).catch(() => {});
+  const nativeApp = !!window.__ovNative;   // running inside the iOS/Mac app shell
+  if (!nativeApp && navigator.serviceWorker) {
+    try { navigator.serviceWorker.register("sw.js").then(r => (swReg = r)).catch(() => {}); } catch {}
   }
 
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
   const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-  if (isIOS && !standalone) $("iosHint").hidden = false;
+  if (isIOS && !standalone && !nativeApp) $("iosHint").hidden = false;
 
   function setStatus(text, cls) {
     $("statusText").textContent = text;
@@ -341,7 +342,7 @@ if (typeof window !== "undefined") (function app() {
     if ("Notification" in window && Notification.permission === "granted") {
       const opts = { body: d.body, icon: "icon-192.png", badge: "icon-192.png", tag: d.title, data: { url: d.link } };
       try {
-        const reg = swReg || (await navigator.serviceWorker?.getRegistration());
+        const reg = nativeApp ? null : swReg || (await navigator.serviceWorker?.getRegistration());
         if (reg) await reg.showNotification(d.title, opts); else new Notification(d.title, opts);
       } catch (e) { console.warn("notification failed", e); }
     }
