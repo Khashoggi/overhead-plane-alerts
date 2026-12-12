@@ -779,7 +779,7 @@ if (typeof window !== "undefined") (function app() {
   // a see-through overcast sheet for OVC. Drawn on its own canvas between the radar and the sweep.
   let metar = null, metarFetched = 0;
   async function refreshMetar(force) {
-    if (settings.clouds === false || settings.lat == null) return;
+    if (settings.lat == null) return;   // the METAR pane shows even when the cloud layer is off
     if (!force && Date.now() - metarFetched < 15 * 60000) return;
     metarFetched = Date.now();
     const box = [settings.lat - 1, settings.lon - 1, settings.lat + 1, settings.lon + 1].map(v => v.toFixed(2)).join(",");
@@ -824,8 +824,38 @@ if (typeof window !== "undefined") (function app() {
     renderMetarLine(st);
     startClouds();
   }
+  function renderMetarPane() {
+    const pane = $("metarPane");
+    if (!metar) { pane.hidden = true; return; }
+    pane.hidden = false;
+    const m = metar;
+    $("mpStation").textContent = m.icaoId;
+    $("mpName").textContent = `${m.name ? m.name + " · " : ""}${m.dist.toFixed(1)} nm away`;
+    $("mpCat").innerHTML = m.fltCat ? `<span class="cat ${esc(m.fltCat)}">${esc(m.fltCat)}</span>` : "";
+    const f = c => `${Math.round(c)}°C / ${Math.round(c * 9 / 5 + 32)}°F`;
+    const rows = [];
+    if (m.obsTime) {
+      const mins = Math.round((Date.now() / 1000 - m.obsTime) / 60);
+      rows.push(["Observed", `${new Date(m.obsTime * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} (${mins} min ago)`]);
+    }
+    if (m.wdir != null || m.wspd != null) {
+      const calm = m.wspd === 0;
+      rows.push(["Wind", calm ? "Calm" : `${m.wdir === "VRB" ? "Variable" : String(m.wdir).padStart(3, "0") + "°"} at ${m.wspd} kt${m.wgst ? `, gusting ${m.wgst} kt` : ""}`]);
+    }
+    if (m.visib != null) rows.push(["Visibility", `${m.visib} statute mi`]);
+    if (m.wxString) rows.push(["Weather", m.wxString]);
+    const names = { FEW: "Few", SCT: "Scattered", BKN: "Broken", OVC: "Overcast", OVX: "Obscured", VV: "Vertical vis.", CLR: "Clear", SKC: "Clear", CAVOK: "CAVOK", NSC: "No sig. cloud", NCD: "No cloud detected" };
+    const layers = (m.clouds || []).filter(c => c && c.cover);
+    rows.push(["Clouds", layers.length ? layers.map(c => `${esc(names[c.cover] || c.cover)}${c.base != null ? ` ${c.base.toLocaleString("en-US")} ft` : ""}`).join("<br>") : "None reported"]);
+    if (m.temp != null) rows.push(["Temperature", f(m.temp)]);
+    if (m.dewp != null) rows.push(["Dew point", f(m.dewp)]);
+    if (m.altim != null) rows.push(["Altimeter", `${(m.altim * 0.02953).toFixed(2)} inHg (${Math.round(m.altim)} hPa)`]);
+    $("mpFields").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === "Clouds" ? v : esc(v)}</dd>`).join("");
+    $("mpRaw").textContent = m.rawOb || "";
+  }
   function renderMetarLine(st) {
     const el = $("metarLine");
+    renderMetarPane();
     if (settings.clouds === false || !metar) { el.textContent = ""; return; }
     const fmt = c => `${c.cover}${c.base != null ? " " + c.base.toLocaleString("en-US") : ""}`;
     const sky = st.layers.length ? st.layers.map(fmt).join(" · ") : "sky clear";

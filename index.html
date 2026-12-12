@@ -21,6 +21,14 @@
     font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  #metarPane dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 0; font-size: 14px; }
+  #metarPane dt { color: var(--muted); }
+  #metarPane dd { margin: 0; font-variant-numeric: tabular-nums; }
+  #metarPane .raw { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--bg);
+    border-radius: 8px; padding: 8px; margin-top: 10px; word-break: break-word; }
+  .cat { font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 6px; margin-left: 6px; }
+  .cat.VFR { background: #2f9e44; color: #fff; } .cat.MVFR { background: #1c7ed6; color: #fff; }
+  .cat.IFR { background: #e03131; color: #fff; } .cat.LIFR { background: #ae3ec9; color: #fff; }
   #photoPane .ph { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 10px; background: var(--bg); display: block; }
   #photoPane .phwrap { position: relative; display: block; }
   #photoPane .notactual { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: rgba(180, 20, 20, 0.88);
@@ -36,7 +44,7 @@
     main { max-width: 1180px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 0 16px; align-items: start; }
     main > header { grid-column: 1 / -1; }
     main > .card { grid-column: 1; }
-    main > #photoPane { grid-column: 2; grid-row: 2 / span 4; position: sticky; top: 16px; }
+    main > .side { grid-column: 2; grid-row: 2 / span 4; position: sticky; top: 16px; }
   }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   h1 { font-size: 22px; margin: 0; letter-spacing: .2px; }
@@ -113,9 +121,17 @@
     </div>
   </div>
 
-  <aside id="photoPane" class="card">
+  <aside class="side">
+  <div id="photoPane" class="card">
     <div class="row" style="justify-content:space-between"><b id="paneTitle">Overhead now</b><button id="paneClear" hidden style="padding:4px 10px;font-size:13px">Show overhead</button></div>
     <div id="photoBody" style="margin-top:10px"><div class="noimg">No aircraft overhead right now.</div></div>
+  </div>
+  <div id="metarPane" class="card" hidden>
+    <div class="row" style="justify-content:space-between"><b>Weather at <span id="mpStation"></span></b><span id="mpCat"></span></div>
+    <div id="mpName" class="muted"></div>
+    <dl id="mpFields"></dl>
+    <div id="mpRaw" class="raw"></div>
+  </div>
   </aside>
 
   <div class="card">

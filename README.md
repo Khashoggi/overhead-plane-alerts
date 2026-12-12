@@ -114,5 +114,6 @@ The app reads the latest METAR from the nearest reporting airport (aviationweath
 no key) every 15 minutes and animates the cloud picture on the radar, drifting with the
 reported wind: clear sky shows nothing, FEW shows a few clouds, SCT scattered clouds, BKN many
 more, and OVC a see-through overcast sheet. Only layers based below a set height (default
-8,000 ft) count. All clouds are transparent so everything underneath stays visible. The
-station, time, cloud layers and wind are shown under the radar (hover for the raw METAR).
+8,000 ft) count. All clouds are transparent so everything underneath stays visible. A Weather pane (under the photo, or below it on a phone) shows the station, flight
+category (VFR/MVFR/IFR/LIFR), observation time, wind, visibility, weather, cloud layers,
+temperature, dew point, altimeter, and the raw METAR text.
