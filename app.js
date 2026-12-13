@@ -1066,9 +1066,9 @@ if (typeof window !== "undefined") (function app() {
       // tail number (N-number) in white, falling back to callsign
       const cs = p.ac.r || describe(p).callsign;
       g.fillStyle = "#ffffff"; g.fillText(cs, x + 18, y - 8);
-      if (typeof p.alt === "number") {   // altitude in hundreds of feet, orange
+      if (typeof p.alt === "number") {   // altitude in feet, orange
         g.fillStyle = "#ff8c1a"; g.font = "bold 22px -apple-system, sans-serif";
-        g.fillText(String(Math.round(p.alt / 100)).padStart(3, "0"), x + 18 + g.measureText(cs + " ").width, y - 8);
+        g.fillText(`${Math.round(p.alt)}'`, x + 18 + g.measureText(cs + " ").width, y - 8);
       }
     }
   }
