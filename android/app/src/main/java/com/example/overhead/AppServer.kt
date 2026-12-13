@@ -32,6 +32,19 @@ class AppServer(private val assets: AssetManager) {
   var A = window.OverheadAndroid; if (!A) return;
   window.__ovNative = true;
   window.__ovRelay = location.origin;   // flight data, photos and METAR are fetched natively
+  // native location: Android's location services directly, which is more dependable than the WebView's own
+  var geoSeq = 0, geoCalls = {};
+  window.__ovLocation = function (id, ok, a, b, c) {
+    var cb = geoCalls[id]; delete geoCalls[id]; if (!cb) return;
+    if (ok) cb.ok({ coords: { latitude: a, longitude: b, accuracy: c }, timestamp: Date.now() });
+    else if (cb.err) cb.err({ code: 1, message: a });
+  };
+  var geo = {
+    getCurrentPosition: function (ok, err) { var id = ++geoSeq; geoCalls[id] = { ok: ok, err: err }; A.locate(id); },
+    watchPosition: function (ok, err) { this.getCurrentPosition(ok, err); return 0; },
+    clearWatch: function () {}
+  };
+  try { Object.defineProperty(navigator, "geolocation", { value: geo, configurable: true }); } catch (e) {}
   var waiters = [];
   window.__ovPerm = function (p) { var w = waiters; waiters = []; w.forEach(function (f) { f(p); }); };
   function OverheadNotification(title, opts) {

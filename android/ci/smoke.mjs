@@ -22,7 +22,7 @@ const checks = await evaluate(`(async () => {
   Object.assign(out, { metarStatus: ms, metars: Array.isArray(m) ? m.length : m });
   out.location = await new Promise(r => navigator.geolocation.getCurrentPosition(
     p => r([p.coords.latitude.toFixed(3), p.coords.longitude.toFixed(3)].join(",")),
-    e => r("error " + e.code + " " + e.message), { timeout: 15000 }));
+    e => r("error " + e.code + " " + e.message), { enableHighAccuracy: true, timeout: 25000 }));
   out.status = document.getElementById("status")?.textContent;
   return JSON.stringify(out);
 })()`);

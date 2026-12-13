@@ -6,9 +6,14 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowInsets
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
@@ -30,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var server: AppServer
     private lateinit var alerts: Alerts
     private var pendingGeo: Pair<String, GeolocationPermissions.Callback>? = null
+    private val pendingLocate = mutableListOf<Int>()
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,6 +95,9 @@ class MainActivity : Activity() {
                 val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
                 pendingGeo?.let { (origin, callback) -> callback.invoke(origin, granted, false) }
                 pendingGeo = null
+                val ids = pendingLocate.toList()
+                pendingLocate.clear()
+                ids.forEach { if (granted) locate(it) else locationFailed(it, "Location access was not allowed.") }
             }
             REQ_NOTIFY -> {
                 alerts.markAsked()
@@ -100,6 +109,60 @@ class MainActivity : Activity() {
     private fun sendPermission() {
         val value = alerts.permission()
         web.evaluateJavascript("window.__ovPerm && window.__ovPerm('$value')", null)
+    }
+
+    /** One location fix for the page: a recent saved fix if there is one, otherwise the first new one. */
+    @SuppressLint("MissingPermission")
+    private fun locate(id: Int) {
+        if (!hasLocation()) {
+            pendingLocate.add(id)
+            if (pendingLocate.size == 1) {
+                requestPermissions(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                    REQ_LOCATION,
+                )
+            }
+            return
+        }
+        val lm = getSystemService(LocationManager::class.java)
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, "fused")
+            .filter { it in lm.allProviders && runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+        if (providers.isEmpty()) {
+            return locationFailed(id, "Location is turned off on this phone. Turn it on in Settings, or type your latitude and longitude.")
+        }
+        val known = providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+        if (known != null && System.currentTimeMillis() - known.time < 2 * 60_000) return locationFound(id, known)
+
+        var done = false
+        val handler = Handler(Looper.getMainLooper())
+        lateinit var listener: LocationListener
+        val finish = { loc: Location? ->
+            if (!done) {
+                done = true
+                lm.removeUpdates(listener)
+                handler.removeCallbacksAndMessages(null)
+                if (loc != null) locationFound(id, loc)
+                else locationFailed(id, "No location fix yet. Try again outside, or type your latitude and longitude.")
+            }
+        }
+        listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) { finish(location) }
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        }
+        providers.forEach { runCatching { lm.requestLocationUpdates(it, 0L, 0f, listener, Looper.getMainLooper()) } }
+        handler.postDelayed({ finish(known) }, 20_000)   // fall back to an older fix rather than nothing
+    }
+
+    private fun locationFound(id: Int, loc: Location) {
+        web.evaluateJavascript("window.__ovLocation($id, true, ${loc.latitude}, ${loc.longitude}, ${loc.accuracy})", null)
+    }
+
+    private fun locationFailed(id: Int, message: String) {
+        val text = message.replace("\\", "").replace("'", "’")
+        web.evaluateJavascript("window.__ovLocation($id, false, '$text')", null)
     }
 
     private fun hasLocation() =
@@ -127,6 +190,11 @@ class MainActivity : Activity() {
                     sendPermission()
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun locate(id: Int) {
+            runOnUiThread { this@MainActivity.locate(id) }
         }
 
         @JavascriptInterface

@@ -4,7 +4,7 @@ A native Android app (Kotlin, no extra libraries) that wraps the Overhead web ap
 
 - The web app from the repository root (`index.html`, `app.js`, the JSON data and icons) is copied into the APK at build time and served from inside the app at `https://appassets.androidplatform.net/`. Nothing needs hosting: no GitHub Pages, no Vercel.
 - Flight data (airplanes.live → adsb.lol → adsb.fi), aircraft photos (Planespotters, Airport-Data.com), Openverse image search and METAR weather are fetched natively by `AppServer.kt`, which answers the page's `/api/...` requests exactly like the Vercel relay. Native requests aren't blocked by CORS.
-- Location uses the WebView's own geolocation with Android's location permission, so the "Where are you?" prompt on first launch and the "Use my current location" button work.
+- Location comes from Android's location services through a small bridge (the same idea as the iOS app's), so the "Where are you?" prompt on first launch and the "Use my current location" button work.
 - Plane alerts become real Android notifications (`Alerts.kt`). Tapping one opens the flight's live-map link.
 - Scanning continues while the app is in the background until Android reclaims it.
 
