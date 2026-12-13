@@ -294,7 +294,18 @@ if (typeof window !== "undefined") (function app() {
     };
     localStorage.setItem("overhead.settings", JSON.stringify(settings));
   }
-  fillForm();
+  // Sliders: show the value beside each label and apply changes right away.
+  const SLIDER_TEXT = {
+    radius: v => `${v} nm`, viewR: v => `${v} nm`, cooldown: v => `${v} min`,
+    maxAlt: v => (+v === 0 ? "no limit" : `${(+v).toLocaleString("en-US")} ft`),
+    trailSec: v => `${v} s`, approachSec: v => `${v} s`,
+  };
+  function showSliders() { for (const [id, f] of Object.entries(SLIDER_TEXT)) $(id + "Val").textContent = f($(id).value); }
+  for (const id of Object.keys(SLIDER_TEXT)) {
+    $(id).addEventListener("input", () => { showSliders(); readForm(); draw(); });
+    $(id).addEventListener("change", () => { readForm(); draw(); renderList(); if (running) schedule(); });
+  }
+  fillForm(); showSliders();
   if (settings.lat == null) $("settingsBox").open = true;
 
   $("sweep_on").onchange = () => { readForm(); startSweep(); };

@@ -75,6 +75,14 @@
   #radar { cursor: pointer; }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--warn); color: #241600; margin-left: 6px; font-weight: 700; }
   .muted { color: var(--muted); font-size: 13px; }
+  .slider { -webkit-appearance: none; appearance: none; padding: 0; height: 28px; background: transparent; border: 0; accent-color: var(--accent); }
+  .slider::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--line); }
+  .slider::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); margin-top: -8px; border: 0; }
+  .slider::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+  .slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); border: 0; }
+  @media (max-width: 600px) { .grid2:has(.slider) { grid-template-columns: 1fr; } }
+  .slider { width: 100%; }
+  .sv { color: var(--text); font-weight: 700; margin-left: 4px; font-variant-numeric: tabular-nums; }
   .chk { display: flex; align-items: center; gap: 6px; color: var(--text); margin: 4px 0; font-size: 14px; }
   .chk input { width: auto; }
   .hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 70px; align-items: end; margin-top: 10px;
@@ -152,19 +160,19 @@
       </div>
       <div class="row" style="margin-top:8px"><button id="locBtn">Use my current location</button></div>
       <div class="grid2">
-        <div><label for="radius">Overhead radius (nautical miles)</label><input id="radius" type="number" step="0.5" min="0.5" max="20"></div>
-        <div><label for="maxAlt">Ignore planes above (ft, 0 = no limit)</label><input id="maxAlt" type="number" step="1000" min="0"></div>
-        <div><label for="viewR">Radar range (nm)</label><input id="viewR" type="number" step="1" min="2" max="40"></div>
-        <div><label for="cooldown">Re-alert same plane after (min)</label><input id="cooldown" type="number" step="5" min="1"></div>
+        <div><label for="radius">Overhead radius <output class="sv" for="radius" id="radiusVal"></output></label><input id="radius" class="slider" type="range" min="0.5" max="10" step="0.5"></div>
+        <div><label for="maxAlt">Ignore planes above <output class="sv" for="maxAlt" id="maxAltVal"></output></label><input id="maxAlt" class="slider" type="range" min="0" max="45000" step="500"></div>
+        <div><label for="viewR">Radar range <output class="sv" for="viewR" id="viewRVal"></output></label><input id="viewR" class="slider" type="range" min="2" max="40" step="1"></div>
+        <div><label for="cooldown">Re-alert same plane after <output class="sv" for="cooldown" id="cooldownVal"></output></label><input id="cooldown" class="slider" type="range" min="1" max="120" step="1"></div>
       </div>
       <div class="grid2">
         <div><label for="trails" style="display:flex;align-items:center;gap:8px;color:var(--text);margin-top:14px">
           <input id="trails" type="checkbox" style="width:auto"> Breadcrumb trails</label></div>
-        <div><label for="trailSec">Trail length (seconds)</label><input id="trailSec" type="number" step="5" min="3" max="300"></div>
+        <div><label for="trailSec">Trail length <output class="sv" for="trailSec" id="trailSecVal"></output></label><input id="trailSec" class="slider" type="range" min="3" max="120" step="1"></div>
       </div>
       <div class="grid2">
         <div><label class="chk" style="margin-top:14px"><input id="approach" type="checkbox"> Approach alerts (heads-up before a plane gets overhead)</label></div>
-        <div><label for="approachSec">Warn this many seconds ahead</label><input id="approachSec" type="number" step="15" min="10" max="600"></div>
+        <div><label for="approachSec">Warn this many seconds ahead <output class="sv" for="approachSec" id="approachSecVal"></output></label><input id="approachSec" class="slider" type="range" min="10" max="300" step="5"></div>
       </div>
       <div class="row" style="gap:14px;margin-top:10px">
         <label class="chk"><input id="mapUnderlay" type="checkbox"> Map underlay on radar</label>
