@@ -1,0 +1,32 @@
+// Evaluates checks inside the running app's WebView over the DevTools protocol (Node 22 has WebSocket built in).
+const pages = await (await fetch("http://127.0.0.1:9222/json")).json();
+const page = pages.find(p => p.type === "page" && p.url.includes("appassets"));
+if (!page) throw new Error("app page not found: " + JSON.stringify(pages));
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
+const evaluate = expression => new Promise(resolve => {
+  const id = Math.floor(Math.random() * 1e9);
+  ws.addEventListener("message", function on(e) {
+    const m = JSON.parse(e.data);
+    if (m.id === id) { ws.removeEventListener("message", on); resolve(m.result?.result?.value ?? m); }
+  });
+  ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
+});
+const checks = await evaluate(`(async () => {
+  const out = { native: !!window.__ovNative, relay: window.__ovRelay, permission: Notification.permission,
+                secure: window.isSecureContext, locDialogOpen: !!document.getElementById("locDialog")?.open };
+  const get = async p => { const r = await fetch(p); return [r.status, await r.json()]; };
+  const [as, a] = await get("/api/aircraft?lat=51.47&lon=-0.4543&r=10");
+  Object.assign(out, { aircraftStatus: as, source: a.source, aircraft: (a.ac || []).length, aircraftError: a.error });
+  const [ms, m] = await get("/api/metar?lat=51.47&lon=-0.4543");
+  Object.assign(out, { metarStatus: ms, metars: Array.isArray(m) ? m.length : m });
+  out.location = await new Promise(r => navigator.geolocation.getCurrentPosition(
+    p => r([p.coords.latitude.toFixed(3), p.coords.longitude.toFixed(3)].join(",")),
+    e => r("error " + e.code + " " + e.message), { timeout: 15000 }));
+  out.status = document.getElementById("status")?.textContent;
+  return JSON.stringify(out);
+})()`);
+console.log(`::notice title=Android smoke test::${typeof checks === "string" ? checks : JSON.stringify(checks)}`);
+ws.close();
+const r = typeof checks === "string" ? JSON.parse(checks) : {};
+if (!r.native || r.aircraftStatus !== 200 || r.metarStatus !== 200) process.exit(1);
