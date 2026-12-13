@@ -1,10 +1,13 @@
 # Overhead for iPhone, iPad and Mac
 
-A native SwiftUI app that hosts the Overhead web app full screen, with native alerts
-(banners and sounds through the system notification center, even while the app is open),
-location access, links opening in your browser, and the iPhone screen kept awake.
-On first launch it asks for your Overhead address on Vercel (change it later in
-the Mac app's Settings, or from the error screen on iPhone).
+A native SwiftUI app with the Overhead web app bundled inside it (served at overhead://app/).
+It needs no hosting and no Vercel relay: the app fetches flight data (airplanes.live, adsb.lol,
+adsb.fi), aircraft photos, image search and METARs natively, where browser CORS rules don't
+apply. It adds native alerts (banners and sounds, even while the app is open), native location,
+links opening in your browser, and keeps the iPhone screen awake.
+
+Settings, the alert log and your location are stored inside the app (separately from the
+browser version).
 
 ## Build and install (needs a Mac with Xcode 15 or later)
 1. `brew install xcodegen`

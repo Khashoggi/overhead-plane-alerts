@@ -7,6 +7,7 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     weak var webView: WKWebView?
     var loadedURL: URL?
     var reloadToken = 0
+    let schemeHandler = AppSchemeHandler()
 
     init(loadError: Binding<String?>) { self.loadError = loadError }
 
@@ -17,6 +18,7 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         controller.addUserScript(WKUserScript(source: Self.shim(permission: NotificationBridge.shared.status),
                                               injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController = controller
+        config.setURLSchemeHandler(schemeHandler, forURLScheme: AppSchemeHandler.scheme)
         config.websiteDataStore = .default()          // keeps settings and the alert log between launches
         #if os(iOS)
         config.allowsInlineMediaPlayback = true
@@ -54,6 +56,20 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
           var post = function (m) { window.webkit.messageHandlers.overhead.postMessage(m); };
           var perm = "\(permission)", waiters = [];
           window.__ovNative = true;
+          window.__ovRelay = "\(AppSchemeHandler.base)";   // flight data, photos and METAR are fetched natively
+          // native location (the bundled page isn't a "secure origin" for the browser geolocation API)
+          var geoSeq = 0, geoCalls = {};
+          window.__ovLocation = function (id, ok, a, b, c) {
+            var cb = geoCalls[id]; delete geoCalls[id]; if (!cb) return;
+            if (ok) cb.ok({ coords: { latitude: a, longitude: b, accuracy: c }, timestamp: Date.now() });
+            else if (cb.err) cb.err({ code: 1, message: a });
+          };
+          var geo = {
+            getCurrentPosition: function (ok, err) { var id = ++geoSeq; geoCalls[id] = { ok: ok, err: err }; post({ type: "location", id: id }); },
+            watchPosition: function (ok, err) { this.getCurrentPosition(ok, err); return 0; },
+            clearWatch: function () {}
+          };
+          try { Object.defineProperty(navigator, "geolocation", { value: geo, configurable: true }); } catch (e) {}
           window.__ovPerm = function (p) { perm = p; var w = waiters; waiters = []; w.forEach(function (f) { f(p); }); };
           function OverheadNotification(title, opts) {
             opts = opts || {};
@@ -76,6 +92,19 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
             NotificationBridge.shared.notify(title: m["title"] as? String ?? "Overhead",
                                              body: m["body"] as? String ?? "",
                                              url: (m["url"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+        case "location":
+            let id = m["id"] as? Int ?? 0
+            LocationBridge.shared.request { [weak self] result in
+                let js: String
+                switch result {
+                case .success(let loc):
+                    js = "window.__ovLocation(\(id), true, \(loc.coordinate.latitude), \(loc.coordinate.longitude), \(loc.horizontalAccuracy))"
+                case .failure(let error):
+                    let text = error.localizedDescription.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "’")
+                    js = "window.__ovLocation(\(id), false, '\(text)')"
+                }
+                self?.webView?.evaluateJavaScript(js)
+            }
         case "requestPermission":
             NotificationBridge.shared.requestPermission { [weak self] value in
                 self?.webView?.evaluateJavaScript("window.__ovPerm && window.__ovPerm('\(value)')")
@@ -88,7 +117,7 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         // Links to other sites (Planespotters, flight maps, credits) open in the browser.
-        if action.navigationType == .linkActivated, let url = action.request.url, url.host != loadedURL?.host {
+        if action.navigationType == .linkActivated, let url = action.request.url, url.scheme != AppSchemeHandler.scheme {
             openExternally(url)
             decisionHandler(.cancel)
             return

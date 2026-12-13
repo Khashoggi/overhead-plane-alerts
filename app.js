@@ -377,8 +377,9 @@ if (typeof window !== "undefined") (function app() {
     return r.json();
   }
   // A relay (scanner --serve on your computer, or the Vercel api/aircraft function) fetches feeds server-side.
+  // In the iOS/Mac app the native shell answers the same /api/... paths itself (window.__ovRelay).
   const servedByRelay = !/github\.io$/.test(location.hostname) && location.protocol.startsWith("http");
-  const relayBase = () => (settings.relayUrl || (servedByRelay ? location.origin : "")).replace(/\/$/, "");
+  const relayBase = () => (window.__ovRelay || settings.relayUrl || (servedByRelay ? location.origin : "")).replace(/\/$/, "");
   async function fetchFrom(name) {
     const lat = settings.lat, lon = settings.lon;
     if (name === "relay") {
