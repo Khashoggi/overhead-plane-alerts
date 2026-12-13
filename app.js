@@ -306,7 +306,7 @@ if (typeof window !== "undefined") (function app() {
     $(id).addEventListener("change", () => { readForm(); draw(); renderList(); if (running) schedule(); });
   }
   fillForm(); showSliders();
-  if (settings.lat == null) $("settingsBox").open = true;
+  if (settings.lat == null) setTimeout(askForLocation, 300);
 
   $("sweep_on").onchange = () => { readForm(); startSweep(); };
   $("clouds_on").onchange = () => { readForm(); refreshMetar(true); setupClouds(); };
@@ -319,18 +319,42 @@ if (typeof window !== "undefined") (function app() {
     readForm(); $("saved").textContent = "Saved"; setTimeout(() => ($("saved").textContent = ""), 1500);
     draw(); refreshMetar(true); if (running) poll().then(schedule);
   };
+  // Location: one helper used by the Settings button and the first-run prompt.
+  function locate(ok, fail) {
+    if (!navigator.geolocation) return fail("Location isn't available here. Type your latitude and longitude instead.");
+    navigator.geolocation.getCurrentPosition(
+      pos => ok(pos.coords.latitude, pos.coords.longitude),
+      err => fail("Couldn't get your location" + (err && err.message ? `: ${err.message}` : ".")),
+      { enableHighAccuracy: true, timeout: 15000 });
+  }
+  function applyLocation(lat, lon) {
+    $("lat").value = (+lat).toFixed(5); $("lon").value = (+lon).toFixed(5);
+    readForm(); draw(); setStatus("Ready"); refreshMetar(true);
+    if (running) poll().then(schedule);
+  }
   $("locBtn").onclick = () => {
-    if (!navigator.geolocation) return alert("Location isn't available in this browser.");
     $("locBtn").textContent = "Locating…";
-    navigator.geolocation.getCurrentPosition(pos => {
-      $("lat").value = pos.coords.latitude.toFixed(5);
-      $("lon").value = pos.coords.longitude.toFixed(5);
-      $("locBtn").textContent = "Use my current location";
-      readForm(); draw();
-    }, err => {
-      $("locBtn").textContent = "Use my current location";
-      alert("Couldn't get your location: " + err.message);
-    }, { enableHighAccuracy: true, timeout: 15000 });
+    locate((lat, lon) => { $("locBtn").textContent = "Use my current location"; applyLocation(lat, lon); },
+           msg => { $("locBtn").textContent = "Use my current location"; $("saved").textContent = msg; });
+  };
+
+  // First-run prompt: ask for a location right away instead of sending people to Settings.
+  function askForLocation() {
+    const dlg = $("locDialog");
+    $("locMsg").textContent = ""; $("locManual").hidden = true;
+    if (!dlg.open) dlg.showModal ? dlg.showModal() : dlg.setAttribute("open", "");
+  }
+  function closeLocDialog() { const dlg = $("locDialog"); dlg.close ? dlg.close() : dlg.removeAttribute("open"); }
+  $("locUse").onclick = () => {
+    $("locUse").disabled = true; $("locMsg").textContent = "Finding your location…";
+    locate((lat, lon) => { $("locUse").disabled = false; applyLocation(lat, lon); closeLocDialog(); },
+           msg => { $("locUse").disabled = false; $("locMsg").textContent = msg; $("locManual").hidden = false; });
+  };
+  $("locType").onclick = () => { $("locManual").hidden = false; $("dLat").focus(); };
+  $("locSave").onclick = () => {
+    const lat = parseFloat($("dLat").value), lon = parseFloat($("dLon").value);
+    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) { $("locMsg").textContent = "Enter a latitude (−90 to 90) and longitude (−180 to 180), like 34.05 and −118.24."; return; }
+    applyLocation(lat, lon); closeLocDialog();
   };
 
   /* notifications */
@@ -457,7 +481,7 @@ if (typeof window !== "undefined") (function app() {
 
   async function poll() {
     if (settings.lat == null || settings.lon == null) {
-      setStatus("Set your location in Settings", "err"); $("settingsBox").open = true; return;
+      setStatus("Set your location to start", "err"); askForLocation(); return;
     }
     try {
       planes = classify(await fetchAircraft(), settings);

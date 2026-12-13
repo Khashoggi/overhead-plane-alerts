@@ -83,6 +83,9 @@
   @media (max-width: 600px) { .grid2:has(.slider) { grid-template-columns: 1fr; } }
   .slider { width: 100%; }
   .sv { color: var(--text); font-weight: 700; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  dialog#locDialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px;
+    padding: 20px; width: min(440px, calc(100vw - 32px)); }
+  dialog#locDialog::backdrop { background: rgba(0, 0, 0, 0.6); }
   .chk { display: flex; align-items: center; gap: 6px; color: var(--text); margin: 4px 0; font-size: 14px; }
   .chk input { width: auto; }
   .hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 70px; align-items: end; margin-top: 10px;
@@ -228,6 +231,20 @@
     <div id="log" class="log"><div class="muted">No alerts yet.</div></div>
   </div>
 </main>
+
+<dialog id="locDialog" aria-labelledby="locTitle">
+  <h2 id="locTitle" style="margin:0 0 6px;font-size:20px">Where are you?</h2>
+  <p class="muted" style="margin:0 0 14px">Overhead needs your location to know which planes are flying over you.</p>
+  <div class="row"><button id="locUse" class="primary">Use my current location</button><button id="locType">Enter it myself</button></div>
+  <div id="locManual" hidden style="margin-top:12px">
+    <div class="grid2">
+      <div><label for="dLat">Latitude</label><input id="dLat" inputmode="decimal" placeholder="34.0522"></div>
+      <div><label for="dLon">Longitude</label><input id="dLon" inputmode="decimal" placeholder="-118.2437"></div>
+    </div>
+    <div class="row" style="margin-top:10px;justify-content:flex-end"><button id="locSave" class="primary">Save location</button></div>
+  </div>
+  <p id="locMsg" class="muted" style="margin:10px 0 0" role="status"></p>
+</dialog>
 
 <script src="app.js"></script>
 </body>
