@@ -24,7 +24,7 @@ function traffic(t) {
   const line = (start, trk, gs) => move(start, trk, gs * t / 3600);
   const list = [];
   let p;
-  p = fin(0, 5.35, 142); list.push({ hex: "a1c3f2", flight: "UAL1528 ", r: "N37522", t: "B39M", category: "A3", alt_baro: p.alt, gs: 142, track: 249, baro_rate: -768, squawk: "4521", lat: p.lat, lon: p.lon });
+  p = fin(0, 5.35, 142); list.push({ hex: "a1c3f2", flight: "UAL1528 ", r: "N27539", t: "B39M", category: "A3", alt_baro: p.alt, gs: 142, track: 249, baro_rate: -768, squawk: "4521", lat: p.lat, lon: p.lon });
   p = fin(0.8, 8.9, 158); list.push({ hex: "a5e2b7", flight: "SWA2291 ", r: "N8827Q", t: "B38M", category: "A3", alt_baro: p.alt, gs: 158, track: 249, baro_rate: -832, squawk: "2264", lat: p.lat, lon: p.lon });
   p = fin(0, 12.4, 176); list.push({ hex: "a0f1d4", flight: "AAL1180 ", r: "N418AN", t: "A321", category: "A3", alt_baro: p.alt, gs: 176, track: 249, baro_rate: -640, squawk: "3317", lat: p.lat, lon: p.lon });
   p = line(move(HOME, 330, 1.6), 82, 488); list.push({ hex: "a9b8e1", flight: "FDX1407 ", r: "N887FD", t: "B77L", category: "A5", alt_baro: 34000, gs: 488, track: 82, baro_rate: 0, squawk: "6631", lat: p.lat, lon: p.lon });
@@ -62,7 +62,7 @@ function history(now) {
   const mins = m => now - m * 60000;
   out.push({ t: mins(11), title: "🎖 Military: 07-7182 8.2 nm E", body: "C17 – Boeing C-17 Globemaster III · 7,000 ft ↓ · 236 kt (272 mph) · 8.2 nm away · Military", kind: "military", type: "C17" });
   out.push({ t: mins(23), title: "🚁 Helicopter: N61CH 3.9 nm NW", body: "AS50 – Eurocopter AS350 Écureuil · 1,100 ft · 92 kt (106 mph) · 3.9 nm away · Reg N61CH", kind: "heli", type: "AS50" });
-  out.push({ t: mins(38), title: "N37522 overhead in ~45 s from the NE", body: "B39M – Boeing 737 MAX 9 · 2,300 ft ↓ · 150 kt (173 mph) · Passes 0.2 nm from you, now 1.9 nm NE", kind: "approach", type: "B39M" });
+  out.push({ t: mins(38), title: "N27539 overhead in ~45 s from the NE", body: "B39M – Boeing 737 MAX 9 · 2,300 ft ↓ · 150 kt (173 mph) · Passes 0.2 nm from you, now 1.9 nm NE", kind: "approach", type: "B39M" });
   return out.sort((a, b) => b.t - a.t);
 }
 
@@ -100,6 +100,7 @@ async function main() {
         userAgent: dev.mobile ? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148" : undefined,
       });
       const T0 = Date.now();
+      if ((scene === "selected" && dev.w >= 1000) || (scene === "list" && dev.name === "ipad13")) { await ctx.close(); continue; }
       const now = new Date();
       await ctx.addInitScript(({ hist, settings, seenSpecial }) => {
         window.__ovNative = true; window.__ovRelay = location.origin;
@@ -117,7 +118,7 @@ async function main() {
         const u = new URL(route.request().url());
         if (u.host === "localhost:8000") {
           if (u.pathname === "/api/aircraft") {
-            const t = (Date.now() - T0) / 1000 + (scene === "selected" ? 25 : 0);
+            const t = (Date.now() - T0) / 1000;
             return route.fulfill({ json: { ac: traffic(t), now: Date.now() / 1000 } });
           }
           if (u.pathname === "/api/metar") return route.fulfill({ json: METAR(FAKE) });
@@ -125,6 +126,10 @@ async function main() {
           if (u.pathname.startsWith("/api/")) return route.fulfill({ status: 404, json: { error: "none" } });
           return route.continue();
         }
+        if (u.host === "commons.wikimedia.org" && u.pathname === "/w/api.php" && u.searchParams.get("gsrsearch") === '"N27539"')
+          return route.fulfill({ path: __dirname + "/photo/commons.json", contentType: "application/json" });
+        if ((u.host === "thumb.wikimedia.org" || u.host === "upload.wikimedia.org") && u.pathname.includes("N27539_on_final_approach_to_Boston_Oct_2024_1"))
+          return route.fulfill({ path: __dirname + "/photo/p1.jpg", contentType: "image/jpeg" });
         return route.abort();
       });
       await ctx.clock.install({ time: FAKE });
@@ -139,12 +144,11 @@ async function main() {
       const toTop = (sel, off) => page.evaluate(([sel, off]) => { const el = document.querySelector(sel); window.scrollTo({ top: el.getBoundingClientRect().top + scrollY - off, behavior: "instant" }); }, [sel, off]);
       const off = dev.name === "mac" ? 12 : dev.name === "ipad13" ? 44 : 66;
       if (scene === "selected") {
-        await page.evaluate(() => { const r = document.querySelector('[data-hex="a81c55"]'); r && r.click(); });
+        await page.evaluate(() => { const r = document.querySelector('[data-hex="a1c3f2"]'); r && r.click(); });
         await page.waitForTimeout(1500);
       }
       if (scene === "radar" || scene === "selected" || scene === "weather") await page.evaluate(() => window.scrollTo(0, 0));
-      if (scene === "selected" && dev.w < 1000) await page.evaluate(() => document.getElementById("photoPane").scrollIntoView({ block: "start" }) || window.scrollBy(0, -70));
-      if (scene === "weather" && dev.w < 1000) await page.evaluate(() => { document.getElementById("metarPane").scrollIntoView({ block: "end" }); window.scrollBy(0, 20); });
+      if (scene === "selected" && dev.w < 1000) await toTop("#photoPane", off);
       if (scene === "log") await page.evaluate(() => { document.getElementById("logRange").value = "week"; document.getElementById("logRange").dispatchEvent(new Event("change")); });
       if (scene === "log") await toTop("#logRange", off + 14);
       if (scene === "list") await toTop("#list", off + 40);

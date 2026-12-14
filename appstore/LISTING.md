@@ -128,5 +128,12 @@ See `appstore/screenshots/`. Upload order is the file number.
 | Mac | `mac/` | 2880 × 1800 |
 
 `raw/` holds the same screens without captions or device frames, in case you prefer plain captures.
+
+The aircraft photo in the screenshots is a real Wikimedia Commons photo, found by the app's own
+photo search for registration N27539: "United Airlines Boeing 737-9 MAX N27539 on final approach to
+Boston Oct 2024 1.jpg" by 4300streetcar, CC BY 4.0. The app shows that credit under the photo, which
+meets the license. One caution: the photo shows an airline's livery. Apple sometimes questions
+third-party trademarks in screenshots (guideline 5.2). If review objects, swap in a photo of a
+general-aviation aircraft by changing the registration in `tools/capture.js`.
 App icon: `appstore/app-icon-1024.png` (1024 × 1024, no transparency; Xcode also uses the copy
 in the asset catalog).

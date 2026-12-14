@@ -18,7 +18,7 @@ const CAPTIONS = {
 const ORDER = ["radar", "list", "selected", "weather", "log", "settings"];
 
 // Notification shown on the hero shot: the exact text the app sends (describe() in app.js).
-const NOTIF = { title: "UAL1528 overhead", body: "B39M – Boeing 737 MAX 9<br>1,495 ft ↓ · 142 kt (163 mph)<br>0.5 nm away · Reg N37522" };
+const NOTIF = { title: "UAL1528 overhead", body: "B39M – Boeing 737 MAX 9<br>1,495 ft ↓ · 142 kt (163 mph)<br>0.5 nm away · Reg N27539" };
 
 const SPECS = {
   iphone69: { W: 1320, H: 2868, kind: "phone" },
