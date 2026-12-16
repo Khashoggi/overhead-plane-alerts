@@ -11,9 +11,11 @@ Static files, no build step. Host the folder anywhere served over HTTPS
 (GitHub Pages, Netlify, Cloudflare Pages), or try it locally with
 `python3 -m http.server` in the repo root and open http://localhost:8000.
 
-- Settings → "Use my current location" (or type lat/lon), set the overhead radius
-  (default 2 nm) and an altitude ceiling (default 20,000 ft, so airliners at cruise don't spam you).
-- Tap **Start watching**, then **Enable alerts**. It checks every 10 seconds, shows a radar
+- Each time the app opens it updates your location and starts watching on its own
+  (turn off "Update my location every time the app opens" in Settings to keep a fixed
+  location you typed). Set the overhead radius (default 2 nm) and an altitude ceiling
+  (default 20,000 ft, so airliners at cruise don't spam you).
+- Tap **Enable alerts**. **Stop** pauses watching until you tap **Start watching** again. It checks every 10 seconds, shows a radar
   view and list, and keeps an alert history. Each plane alerts once per 30 minutes.
 
 **iPhone:** open the hosted URL in Safari → Share → Add to Home Screen → open it from the
