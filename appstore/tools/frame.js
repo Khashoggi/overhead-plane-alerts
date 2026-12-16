@@ -23,6 +23,8 @@ const NOTIF = { title: "UAL1528 overhead", body: "B39M – Boeing 737 MAX 9<br>1
 const SPECS = {
   iphone69: { W: 1320, H: 2868, kind: "phone" },
   iphone63: { W: 1206, H: 2622, kind: "phone" },
+  duoouter: { W: 1398, H: 2034, kind: "phone", island: false },   // iPhone Duo, outer display
+  duoinner: { W: 2007, H: 2853, kind: "phone", island: false },   // iPhone Duo, inner display
   ipad13:   { W: 2064, H: 2752, kind: "tablet" },
   mac:      { W: 2880, H: 1800, kind: "mac" },
 };
@@ -35,13 +37,13 @@ function html(dev, scene, img) {
   const notif = scene === "radar" && s.kind !== "mac";
   let device;
   if (s.kind === "phone") {
-    const dw = s.W * 0.80, dh = dw * (2868 / 1320), bz = 22 * u, r = 170 * u;
+    const dw = s.W * 0.80, dh = dw * (s.H / s.W), bz = 22 * u, r = (s.island === false ? 110 : 170) * u;
     device = `<div style="position:absolute;left:${(s.W - dw) / 2 - bz}px;top:${s.H * 0.215}px;width:${dw + 2 * bz}px;height:${dh + 2 * bz}px;
         border-radius:${r + bz}px;background:#1d2230;box-shadow:0 0 0 ${4 * u}px #3a4152, 0 ${40 * u}px ${120 * u}px rgba(0,0,0,.6)">
       <div style="position:absolute;left:${bz}px;top:${bz}px;width:${dw}px;height:${dh}px;border-radius:${r}px;overflow:hidden;background:#0b1220">
         <img src="${img}" style="width:100%;display:block">
-        <div style="position:absolute;left:50%;top:${dw * 0.026}px;transform:translateX(-50%);width:${dw * 0.29}px;height:${dw * 0.085}px;border-radius:999px;background:#000"></div>
-        ${notif ? notifHtml(dw / 440, dw) : ""}
+        ${s.island === false ? "" : `<div style="position:absolute;left:50%;top:${dw * 0.026}px;transform:translateX(-50%);width:${dw * 0.29}px;height:${dw * 0.085}px;border-radius:999px;background:#000"></div>`}
+        ${notif ? notifHtml(dw / (s.W / 3), dw) : ""}
       </div></div>`;
   } else if (s.kind === "tablet") {
     const dw = s.W * 0.84, dh = dw * (2752 / 2064), bz = 34 * u, r = 60 * u;

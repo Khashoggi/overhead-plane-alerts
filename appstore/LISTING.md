@@ -126,6 +126,8 @@ See `appstore/screenshots/`. Upload order is the file number.
 |---|---|---|
 | iPhone 6.9" display (Dynamic Island, large) | `iphone-6.9/` | 1320 × 2868 |
 | iPhone 6.3" display (Dynamic Island, medium, required) | `iphone-6.3/` | 1206 × 2622 |
+| iPhone Duo, outer display | `iphone-duo-outer/` | 1398 × 2034 |
+| iPhone Duo, inner display | `iphone-duo-inner/` | 2007 × 2853 |
 | iPad 13" display (required, the app runs on iPad) | `ipad-13/` | 2064 × 2752 |
 | Mac | `mac/` | 2880 × 1800 |
 

@@ -88,6 +88,8 @@ async function main() {
   const devices = JSON.parse(process.env.DEVICES || "null") || [
     { name: "iphone69", w: 440, h: 956, dpr: 3, mobile: true },
     { name: "iphone63", w: 402, h: 874, dpr: 3, mobile: true },
+    { name: "duoouter", w: 466, h: 678, dpr: 3, mobile: true },   // iPhone Duo outer display, 1398 x 2034
+    { name: "duoinner", w: 669, h: 951, dpr: 3, mobile: true },   // iPhone Duo inner display, 2007 x 2853
     { name: "ipad13", w: 1032, h: 1376, dpr: 2, mobile: true },
     { name: "mac", w: 1280, h: 760, dpr: 2, mobile: false },
   ];
