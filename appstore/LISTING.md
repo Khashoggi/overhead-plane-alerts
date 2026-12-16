@@ -11,18 +11,20 @@ Fallbacks if the name is taken: `Overhead – Plane Radar` [22], `Overhead: What
 ## Subtitle [25 / 30]
 See every plane above you
 
-## Promotional text [154 / 170]
-A live radar of every aircraft within 10 nm, and an alert the moment one flies over you: type,
-altitude, speed and registration. Free, no account, no ads.
+## Promotional text [165 / 170]
+Open Overhead and it's already watching: a live radar of every plane within 10 nm, and an alert the moment one flies over you. Free, no ads, no account, no tracking.
 
-(Promotional text can be changed at any time without a new review.)
+(Promotional text can be changed at any time without a new review. Paste the description as is: App Store Connect keeps its line breaks.)
 
-## Description [~2,200 / 4,000]
+## Description [2,772 / 4,000]
 Ever look up and wonder what that plane is? Overhead tells you, the moment it flies over.
 
-Overhead shows a live radar of every aircraft around you and alerts you when one passes
-overhead, with its callsign, aircraft type, altitude, climb or descent, speed, distance and
-registration. No account and no ads; flight positions come from free public ADS-B networks.
+Open the app and it finds where you are and starts watching right away. A live radar shows every aircraft around you, and you get an alert when one passes overhead, with its callsign, aircraft type, altitude, climb or descent, speed, distance and registration.
+
+OPENS STRAIGHT TO YOUR SKY
+• Overhead updates your location and starts watching every time you open it, with nothing to tap
+• Moved since last time? The radar follows you to the new spot
+• Prefer a fixed spot, like home? Type it in and turn off automatic location in Settings
 
 LIVE RADAR
 • Every aircraft within your chosen range (up to 40 nm), updated every few seconds
@@ -53,12 +55,12 @@ MADE FOR iPHONE, iPAD AND MAC
 • Native notifications and location, with your screen kept awake while you watch
 • Settings, log and location stay on your device
 
-Alerts arrive while Overhead is open. Leave it running on an iPad, an old iPhone or your Mac
-to watch the sky all day.
+FREE, FOR THE FUN OF IT
+Overhead is a free, non-commercial hobby project. There are no ads, subscriptions, in-app purchases, accounts or tracking. Flight positions come from free public ADS-B networks run by volunteers, and aircraft photos are credited to their photographers.
 
-Coverage depends on volunteer ADS-B receivers near you, so most airliners, business jets and
-many light aircraft appear, but some aircraft (and some regions) may not. Overhead is for
-fun and curiosity, not for navigation or flight safety.
+Alerts arrive while Overhead is open. Leave it running on an iPad, an old iPhone or your Mac to watch the sky all day.
+
+Coverage depends on volunteer ADS-B receivers near you, so most airliners, business jets and many light aircraft appear, but some aircraft (and some regions) may not. Overhead is for fun and curiosity, not for navigation or flight safety.
 
 ## Keywords [95 / 100]
 flight,tracker,radar,airplane,aircraft,aviation,spotting,ADS-B,airport,jet,helicopter,METAR,sky
@@ -107,9 +109,9 @@ the user sets one up.
 Overhead shows aircraft flying near the user's location, from public ADS-B networks, and
 alerts when one passes overhead. No login is needed.
 
-1. Launch the app and allow location (or choose "Enter it myself").
-2. Tap "Start watching". Aircraft appear on the radar and in the "Nearby aircraft" list
-   within a few seconds. Tap a plane to see its details and photo.
+1. Launch the app and allow location (or choose "Enter it myself" if asked).
+2. The app finds your location and starts watching by itself. Aircraft appear on the radar
+   and in the "Nearby aircraft" list within a few seconds. Tap a plane to see its details and photo.
 3. If few planes are near you, open Settings and enter 37.6189, -122.3750 (San Francisco
    International Airport), then Save.
 4. "Enable alerts" then "Test alert" shows a sample notification.
