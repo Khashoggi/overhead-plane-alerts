@@ -7,7 +7,7 @@ const DEFAULTS = {
   approach: true, approachSec: 60, mapUnderlay: true, weather: true, clouds: true, cloudMaxFt: 8000,
   sweep: !(typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches),
   alertEmergency: true, alertMilitary: true, alertHeli: true, watchlist: "",
-  source: "auto", localUrl: "", relayUrl: "", ntfy: "",
+  source: "auto", localUrl: "", relayUrl: "", ntfy: "", autoLocate: true,
 };
 // Public feeds in the order "Automatic" tries them. The first that answers is remembered.
 const SOURCES = {
@@ -274,7 +274,7 @@ if (typeof window !== "undefined") (function app() {
     $("approach").checked = settings.approach !== false; $("approachSec").value = settings.approachSec ?? DEFAULTS.approachSec;
     $("mapUnderlay").checked = settings.mapUnderlay !== false; $("weather").checked = settings.weather !== false;
     $("clouds_on").checked = settings.clouds !== false; $("cloudMaxFt").value = settings.cloudMaxFt ?? DEFAULTS.cloudMaxFt; $("sweep_on").checked = settings.sweep !== false;
-    $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
+    $("autoLocate").checked = settings.autoLocate !== false; $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
   }
@@ -289,7 +289,7 @@ if (typeof window !== "undefined") (function app() {
       approach: $("approach").checked, approachSec: Math.max(10, num("approachSec", DEFAULTS.approachSec)),
       mapUnderlay: $("mapUnderlay").checked, weather: $("weather").checked,
       clouds: $("clouds_on").checked, cloudMaxFt: Math.max(500, num("cloudMaxFt", DEFAULTS.cloudMaxFt)), sweep: $("sweep_on").checked,
-      trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
+      autoLocate: $("autoLocate").checked, trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
       source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
     };
     localStorage.setItem("overhead.settings", JSON.stringify(settings));
@@ -306,13 +306,13 @@ if (typeof window !== "undefined") (function app() {
     $(id).addEventListener("change", () => { readForm(); draw(); renderList(); if (running) schedule(); });
   }
   fillForm(); showSliders();
-  if (settings.lat == null) setTimeout(askForLocation, 300);
 
   $("sweep_on").onchange = () => { readForm(); startSweep(); };
   $("clouds_on").onchange = () => { readForm(); refreshMetar(true); setupClouds(); };
   $("cloudMaxFt").onchange = () => { readForm(); setupClouds(); };
   $("weather").onchange = () => { readForm(); draw(); };
   $("mapUnderlay").onchange = () => { readForm(); draw(); };
+  $("autoLocate").onchange = () => readForm();
   $("trails").onchange = () => { readForm(); draw(); if (running) schedule(); };
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
   $("saveBtn").onclick = () => {
@@ -322,15 +322,19 @@ if (typeof window !== "undefined") (function app() {
   // Location: one helper used by the Settings button and the first-run prompt.
   function locate(ok, fail) {
     if (!navigator.geolocation) return fail("Location isn't available here. Type your latitude and longitude instead.");
+    let done = false;
+    const once = f => (...a) => { if (!done) { done = true; clearTimeout(guard); f(...a); } };
+    const guard = setTimeout(once(() => fail("Couldn't get your location: it took too long.")), 20000);
     navigator.geolocation.getCurrentPosition(
-      pos => ok(pos.coords.latitude, pos.coords.longitude),
-      err => fail("Couldn't get your location" + (err && err.message ? `: ${err.message}` : ".")),
-      { enableHighAccuracy: true, timeout: 15000 });
+      once(pos => ok(pos.coords.latitude, pos.coords.longitude)),
+      once(err => fail("Couldn't get your location" + (err && err.message ? `: ${err.message}` : "."))),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   }
   function applyLocation(lat, lon) {
     $("lat").value = (+lat).toFixed(5); $("lon").value = (+lon).toFixed(5);
-    readForm(); draw(); setStatus("Ready"); refreshMetar(true);
-    if (running) poll().then(schedule);
+    readForm(); draw(); refreshMetar(true);
+    lastFix = Date.now();
+    if (running) poll().then(schedule); else startWatching();
   }
   $("locBtn").onclick = () => {
     $("locBtn").textContent = "Locating…";
@@ -544,21 +548,46 @@ if (typeof window !== "undefined") (function app() {
   }
 
   let running = false;
-  $("startBtn").onclick = async () => {
-    if (running) {
-      running = false; clearTimeout(timer); startSweep(); startClouds();
-      $("startBtn").textContent = "Start watching"; setStatus("Paused");
-      if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-      return;
-    }
+  async function startWatching() {
+    if (running) return;
     readForm();
+    if (settings.lat == null || settings.lon == null) { setStatus("Set your location to start", "err"); askForLocation(); return; }
     running = true; startSweep(); startClouds();
     $("startBtn").textContent = "Stop";
     await poll(); schedule();
     try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
-  };
+  }
+  function stopWatching() {
+    running = false; clearTimeout(timer); startSweep(); startClouds();
+    $("startBtn").textContent = "Start watching"; setStatus("Paused");
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  }
+  $("startBtn").onclick = () => (running ? stopWatching() : startWatching());
+
+  // Every launch: refresh the location quietly and start watching on its own.
+  // With a saved location, watching starts at once and moves when the new fix arrives.
+  // With none, the location prompt appears only if the automatic attempt fails.
+  let lastFix = 0, locating = false;
+  function autoLocate() {
+    if (locating || settings.autoLocate === false) return;
+    locating = true;
+    locate((lat, lon) => { locating = false; applyLocation(lat, lon); },
+           msg => {
+             locating = false;
+             if (settings.lat == null) { setStatus("Set your location to start", "err"); askForLocation(); $("locMsg").textContent = msg; $("locManual").hidden = false; }
+           });
+  }
+  function launch() {
+    if (settings.lat != null && settings.lon != null) startWatching();
+    else if (settings.autoLocate !== false) setStatus("Finding your location…");
+    if (settings.autoLocate !== false) autoLocate();
+    else if (settings.lat == null) setTimeout(askForLocation, 300);
+  }
   document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState === "visible" && running) {
+    if (document.visibilityState !== "visible") return;
+    // coming back after a while counts as opening the app again
+    if (Date.now() - lastFix > 10 * 60000) autoLocate();
+    if (running) {
       await poll(); schedule();
       try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
     }
@@ -1111,4 +1140,5 @@ if (typeof window !== "undefined") (function app() {
 
   renderLog(); draw();
   if (settings.lat != null) setStatus("Ready");
+  launch();
 })();
