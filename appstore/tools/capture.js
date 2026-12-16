@@ -97,6 +97,7 @@ async function main() {
       const ctx = await browser.newContext({
         viewport: { width: dev.w, height: dev.h }, deviceScaleFactor: dev.dpr, isMobile: dev.mobile, hasTouch: dev.mobile,
         colorScheme: "dark", locale: "en-US", timezoneId: "America/Los_Angeles",
+        geolocation: { latitude: HOME.lat, longitude: HOME.lon, accuracy: 20 }, permissions: ["geolocation"],
         userAgent: dev.mobile ? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148" : undefined,
       });
       const T0 = Date.now();
@@ -113,7 +114,7 @@ async function main() {
         lat: HOME.lat, lon: HOME.lon, radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30,
         trails: true, trailSec: 20, approach: true, approachSec: 60, mapUnderlay: scene === "settings", weather: false,
         clouds: scene === "weather" || scene === "settings", cloudMaxFt: 8000, sweep: true, alertEmergency: true, alertMilitary: true, alertHeli: true,
-        watchlist: "", source: "auto", localUrl: "", relayUrl: "", ntfy: "" } });
+        watchlist: "", source: "auto", localUrl: "", relayUrl: "", ntfy: "", autoLocate: true } });
       await ctx.route("**/*", (route) => {
         const u = new URL(route.request().url());
         if (u.host === "localhost:8000") {
@@ -139,7 +140,9 @@ async function main() {
       await page.addStyleTag({ content: `body{padding-top:${dev.name === "mac" ? 0 : dev.name === "ipad13" ? 32 : 54}px !important}` });
       if (dev.name !== "mac") await page.evaluate((h) => document.body.insertAdjacentHTML("beforeend", h), STATUS_BAR(dev.w));
       // start watching like a user would
-      await page.click("#startBtn");
+      // the app locates you and starts watching by itself on launch; tap Start only if it didn't
+      await page.waitForTimeout(1500);
+      if ((await page.textContent("#startBtn")).trim() !== "Stop") await page.click("#startBtn");
       await page.waitForTimeout(22000);   // let breadcrumb trails build up
       const toTop = (sel, off) => page.evaluate(([sel, off]) => { const el = document.querySelector(sel); window.scrollTo({ top: el.getBoundingClientRect().top + scrollY - off, behavior: "instant" }); }, [sel, off]);
       const off = dev.name === "mac" ? 12 : dev.name === "ipad13" ? 44 : 66;

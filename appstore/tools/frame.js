@@ -13,7 +13,7 @@ const CAPTIONS = {
   selected: ["Meet the plane", "Tap any aircraft for its registration, type and a photo"],
   weather:  ["Real clouds on your radar", "Cloud layers and full weather from the nearest airport's METAR"],
   log:      ["Your sky, by the numbers", "A log of every overhead pass, busiest hours and top aircraft types"],
-  settings: ["Alerts tuned to your sky", "Set the radius and altitude cap, get heads-up warnings, and flag helicopters, military and emergencies"],
+  settings: ["Alerts tuned to your sky", "Opens straight to your location. Set the radius, altitude cap and heads-up warnings, and flag helicopters, military and emergencies"],
 };
 const ORDER = ["radar", "list", "selected", "weather", "log", "settings"];
 
