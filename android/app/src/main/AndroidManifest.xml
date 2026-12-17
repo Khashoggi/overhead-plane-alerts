@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Network for flight data, location to find planes over you, and alerts (Android 13+ asks) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -12,6 +13,8 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.Overhead">
+        <!-- singleTask: tapping an alert reuses the running app. configChanges: rotating or
+             resizing doesn't restart the activity, so the WebView keeps its state. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"

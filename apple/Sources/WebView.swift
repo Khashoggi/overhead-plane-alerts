@@ -3,14 +3,20 @@ import WebKit
 
 /// Hosts the Overhead web app in a WKWebView and bridges notifications to the native system.
 final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    /// Writes a load error back to RootView so it can show the "Try again" card.
     var loadError: Binding<String?>
     weak var webView: WKWebView?
+    /// What is currently loaded, so SwiftUI's frequent updates don't trigger reloads.
     var loadedURL: URL?
     var reloadToken = 0
+    /// Serves the bundled app and native /api/* at overhead://app/ (see AppSchemeHandler).
     let schemeHandler = AppSchemeHandler()
 
     init(loadError: Binding<String?>) { self.loadError = loadError }
 
+    /// Builds the web view: registers the "overhead" message channel the page talks to
+    /// native code through, injects the JavaScript shim before any page script runs,
+    /// and installs the overhead:// scheme handler.
     func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
         let controller = WKUserContentController()
@@ -27,6 +33,7 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
+        // Same navy as the page, so there's no white flash behind it or when scrolling past the edges.
         let bg = (red: 11.0 / 255, green: 18.0 / 255, blue: 32.0 / 255)
         #if os(iOS)
         webView.isOpaque = false
@@ -34,14 +41,17 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         webView.scrollView.backgroundColor = webView.backgroundColor
         webView.underPageBackgroundColor = webView.backgroundColor
         #else
+        // macOS has no public isOpaque setter; this private key is the usual way to make it transparent.
         webView.setValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = NSColor(red: bg.red, green: bg.green, blue: bg.blue, alpha: 1)
         #endif
+        // Lets Safari's Web Inspector attach to the app for debugging.
         if #available(iOS 16.4, macOS 13.3, *) { webView.isInspectable = true }
         self.webView = webView
         return webView
     }
 
+    /// Load the URL only if it, or the reload token, changed since the last load.
     func load(_ url: URL, token: Int) {
         guard let webView, url != loadedURL || token != reloadToken else { return }
         loadedURL = url
@@ -50,6 +60,12 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     /// Replaces the page's Notification API (not available in an app web view) with native alerts.
+    ///
+    /// The script also:
+    /// - sets `__ovNative` and `__ovRelay` so app.js knows it's in the app and fetches data from overhead://app/api/...
+    /// - replaces `navigator.geolocation` with calls to LocationBridge; answers come back via `__ovLocation(id, ...)`
+    /// - keeps the notification permission in `perm`, updated from native code via `__ovPerm(value)`
+    /// Every call into native code is `post({type: ...})`, handled in userContentController below.
     static func shim(permission: String) -> String {
         """
         (function () {
@@ -85,6 +101,8 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     // MARK: WKScriptMessageHandler
+    /// Messages from the page's shim: "notify" shows an alert, "location" fetches a
+    /// position and calls back into the page, "requestPermission" asks for notification permission.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let m = message.body as? [String: Any], let type = m["type"] as? String else { return }
         switch type {
@@ -100,6 +118,8 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
                 case .success(let loc):
                     js = "window.__ovLocation(\(id), true, \(loc.coordinate.latitude), \(loc.coordinate.longitude), \(loc.horizontalAccuracy))"
                 case .failure(let error):
+                    // The error text goes inside a single-quoted JS string, so strip backslashes and
+                    // swap straight quotes for curly ones to keep the script valid.
                     let text = error.localizedDescription.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "'", with: "’")
                     js = "window.__ovLocation(\(id), false, '\(text)')"
                 }
@@ -125,6 +145,8 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         decisionHandler(.allow)
     }
 
+    /// Page loaded: clear any old error and tell the page the current notification permission
+    /// (it may have changed in Settings while the app was in the background).
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loadError.wrappedValue = nil
         NotificationBridge.shared.refresh { value in
@@ -132,10 +154,12 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         }
     }
 
+    /// The page couldn't start loading at all (e.g. a missing bundled file).
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loadError.wrappedValue = error.localizedDescription
     }
 
+    /// The page failed part-way; a cancelled load (from a quick reload) isn't a real error.
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { loadError.wrappedValue = error.localizedDescription }
     }
@@ -158,6 +182,8 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
 }
 
 #if os(iOS)
+/// SwiftUI wrapper for iPhone/iPad. The coordinator owns the WKWebView; SwiftUI calls
+/// update whenever RootView changes, and load() ignores calls that change nothing.
 struct WebView: UIViewRepresentable {
     let url: URL
     let reloadToken: Int
@@ -171,6 +197,7 @@ struct WebView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.load(url, token: reloadToken) }
 }
 #else
+/// The same wrapper for the Mac (AppKit's NSView instead of UIKit's UIView).
 struct WebView: NSViewRepresentable {
     let url: URL
     let reloadToken: Int

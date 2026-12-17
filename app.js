@@ -1,6 +1,30 @@
 /* Overhead: notifies you when an aircraft passes over your location. */
 "use strict";
+// app.js has two halves:
+//  1. Pure logic (distance maths, classifying planes, alert rules, weather parsing).
+//     It touches no browser APIs, so it is exported for Node tests at the bottom.
+//  2. The browser app (inside `app()`): settings, polling the feeds, drawing the
+//     radar canvas, the plane list, alerts, the photo pane, the weather pane and the log.
+// Aircraft objects everywhere use the readsb v2 JSON field names: hex (ICAO address),
+// flight (callsign), r (registration), t (type code), lat/lon, alt_baro (ft),
+// gs (ground speed, kt), track (degrees), baro_rate (ft/min), squawk, dbFlags.
 
+// Every setting and its default. Saved settings in localStorage are merged over these,
+// so a new setting added in an update just picks up its default.
+//   radiusNm     how close counts as "overhead" (nautical miles)
+//   maxAltFt     ignore planes above this altitude (0 = no limit)
+//   viewNm       radar range shown on screen
+//   cooldownMin  minutes before the same plane can alert again
+//   trailSec     how many seconds of breadcrumb trail to draw
+//   approachSec  warn this many seconds before a plane reaches you
+//   cloudMaxFt   only clouds with a base at or below this are drawn
+//   sweep        rotating radar sweep (off by default if the OS asks for reduced motion)
+//   alert*       extra alerts for emergencies, military aircraft and helicopters
+//   watchlist    tail numbers / callsigns / hex codes that always get a special alert
+//   source       "auto", a feed name, or "local" (your own receiver at localUrl)
+//   relayUrl     optional relay server that fetches feeds for the browser (CORS)
+//   ntfy         optional ntfy.sh topic for phone push alerts
+//   autoLocate   refresh your location every time the app opens
 const DEFAULTS = {
   lat: null, lon: null,
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30, trails: true, trailSec: 15,
@@ -16,11 +40,15 @@ const SOURCES = {
   "adsb.fi": (lat, lon, r) => `https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${r}`,
   "opensky": null, // special-cased: different format and a small free quota
 };
+// How often to poll the flight-data feed normally, in milliseconds.
 const POLL_MS = 10000;
 const TRAIL_POLL_MS = 3000; // faster updates while breadcrumb trails are on
 const OPENSKY_POLL_MS = 240000; // anonymous OpenSky allows ~400 requests/day
 
 /** Convert an OpenSky /states/all response into readsb-style aircraft objects. */
+// OpenSky sends each plane as an array: [0] hex, [1] callsign, [5] lon, [6] lat,
+// [7] baro altitude m, [8] on ground, [9] speed m/s, [10] track, [11] vertical rate m/s,
+// [13] GPS altitude m. Convert metres to feet, m/s to knots and m/s to ft/min.
 function fromOpenSky(d) {
   return (d.states || []).map(st => ({
     hex: st[0], flight: st[1], lon: st[5], lat: st[6],
@@ -32,13 +60,16 @@ function fromOpenSky(d) {
 
 /* ---------- pure logic (also used by tests) ---------- */
 
+/** Great-circle (haversine) distance between two points, in nautical miles. */
 function distanceNm(lat1, lon1, lat2, lon2) {
+  // R is the Earth's mean radius in nautical miles.
   const R = 3440.065, rad = Math.PI / 180;
   const dp = (lat2 - lat1) * rad, dl = (lon2 - lon1) * rad;
   const a = Math.sin(dp / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dl / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
+/** Initial compass bearing from point 1 to point 2, 0-360 degrees (0 = north, 90 = east). */
 function bearingDeg(lat1, lon1, lat2, lon2) {
   const rad = Math.PI / 180;
   const y = Math.sin((lon2 - lon1) * rad) * Math.cos(lat2 * rad);
@@ -47,6 +78,7 @@ function bearingDeg(lat1, lon1, lat2, lon2) {
   return (Math.atan2(y, x) / rad + 360) % 360;
 }
 
+/** Altitude in feet (barometric preferred, then GPS), "ground", or null if unknown. */
 function altitudeOf(ac) {
   const a = ac.alt_baro ?? ac.alt_geom;
   return a === "ground" ? "ground" : (typeof a === "number" ? a : null);
@@ -59,6 +91,7 @@ function classify(aircraft, s) {
     .map(ac => {
       const dist = distanceNm(s.lat, s.lon, ac.lat, ac.lon);
       const alt = altitudeOf(ac);
+      // Overhead = inside the alert radius, airborne, and below the altitude cap (if set).
       const overhead = dist <= s.radiusNm && alt !== "ground" &&
         !(s.maxAltFt > 0 && typeof alt === "number" && alt > s.maxAltFt);
       return { ac, dist, brg: bearingDeg(s.lat, s.lon, ac.lat, ac.lon), alt, overhead };
@@ -69,15 +102,20 @@ function classify(aircraft, s) {
 // ICAO type designator -> model name (aircraft_types.json, loaded by the app).
 let TYPE_NAMES = {};
 function setTypeNames(t) { TYPE_NAMES = t || {}; }
+// Tidy an ALL-CAPS feed description ("BOEING 737-800") while leaving model numbers alone.
 const titleCase = s => s.split(" ").map(w => /\d/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase()).join(" ");
+/** "B738 – Boeing 737-800" style label from the ICAO type code, falling back to whatever is known. */
 function typeLabel(ac) {
   const name = TYPE_NAMES[ac.t] || (ac.desc ? titleCase(ac.desc) : "");
   if (ac.t && name) return `${ac.t} – ${name}`;
   return ac.t || name || "Unknown type";
 }
 
+/** Human-readable text for one plane: callsign, type, altitude (with ↑/↓ for climbing or
+ *  descending faster than 300 ft/min), speed, plus the notification title, body and map link. */
 function describe(p) {
   const ac = p.ac;
+  // Best available name: callsign, else registration (tail number), else ICAO hex.
   const callsign = (ac.flight || "").trim() || ac.r || (ac.hex || "?").toUpperCase();
   const kind = typeLabel(ac);
   const alt = p.alt === "ground" ? "on ground" :
@@ -85,6 +123,7 @@ function describe(p) {
   const rate = ac.baro_rate ?? ac.geom_rate;
   const trend = typeof rate === "number" ? (rate > 300 ? " ↑" : rate < -300 ? " ↓" : "") : "";
   const speed = typeof ac.gs === "number" ? `${Math.round(ac.gs)} kt (${Math.round(ac.gs * 1.15078)} mph)` : "speed unknown";
+  // Bit 0 of dbFlags marks military aircraft in the readsb database.
   const extras = [ac.r && `Reg ${ac.r}`, ac.ownOp, (ac.dbFlags & 1) && "Military"].filter(Boolean);
   return {
     callsign, kind, alt: alt + trend, speed,
@@ -99,17 +138,21 @@ function dueAlerts(planes, seen, cooldownMin, now) {
   const due = [];
   for (const p of planes) {
     if (!p.overhead) continue;
+    // Each plane alerts once per cooldown; the hex address identifies it across polls.
     const key = p.ac.hex || describe(p).callsign;
     if (now - (seen[key] || 0) < cooldownMin * 60000) continue;
     seen[key] = now;
     due.push(p);
   }
+  // Forget planes whose cooldown has expired so `seen` (saved in localStorage) stays small.
   for (const k of Object.keys(seen)) if (now - seen[k] > cooldownMin * 60000) delete seen[k];
   return due;
 }
 
 /** Airports ([code, name, lat, lon, size 1-3]) sorted by distance, within maxNm. */
 function nearbyAirports(list, lat, lon, maxNm) {
+  // Cheap first pass: one degree of latitude is 60 nm, so skip anything clearly too far
+  // north or south before doing the trig.
   const dLat = maxNm / 60 + 0.1;
   return list
     .filter(a => Math.abs(a[2] - lat) <= dLat)
@@ -138,6 +181,8 @@ function trailDots(list, now, keepMs, stepMs = 1000) {
   const start = Math.max(list[0].t, now - keepMs);
   const dots = [];
   let i = 0;
+    // Walk back from the newest pair of points until we find the pair that brackets
+    // time t, then interpolate linearly between them.
   for (let t = newest - stepMs; t >= start; t -= stepMs) {
     while (i < list.length - 2 && list[list.length - 2 - i].t > t) i++;
     const b = list[list.length - 1 - i], a = list[list.length - 2 - i];
@@ -147,8 +192,11 @@ function trailDots(list, now, keepMs, stepMs = 1000) {
   }
   return dots;
 }
+// ICAO type codes of common helicopters, for the helicopter alert (in addition to
+// the feed's own category "A7" = rotorcraft).
 const HELI_TYPES = new Set(("H60 S70 R22 R44 R66 AS50 AS55 AS65 EC20 EC30 EC35 EC45 EC55 EC75 H160 B06 B505 B407 B427 B429 B430 " +
   "B412 B212 B222 B230 UH1 S76 S92 A109 A119 A139 A169 A189 H47 H64 MD60 H500 BK17 NH90 AS32 MI8 KA32 R300 EN48 CABR").split(" "));
+// Transponder codes pilots set in an emergency.
 const EMERGENCY_SQUAWKS = { "7500": "hijack", "7600": "radio failure", "7700": "emergency" };
 
 /** Why an aircraft deserves a special alert (or null). Highest priority first. */
@@ -156,8 +204,11 @@ function specialKind(ac, s) {
   const sq = String(ac.squawk || "");
   if (s.alertEmergency !== false && (EMERGENCY_SQUAWKS[sq] || (ac.emergency && ac.emergency !== "none"))) {
     const what = EMERGENCY_SQUAWKS[sq] || String(ac.emergency).replace(/_/g, " ");
+    // `tag` and `priority` are used for ntfy push alerts: an emoji tag, and urgency 1-5 (5 = max).
     return { kind: "emergency", label: `EMERGENCY${sq && EMERGENCY_SQUAWKS[sq] ? " " + sq : ""} (${what})`, emoji: "🚨", tag: "rotating_light", priority: 5 };
   }
+  // Watchlist entries can be separated by spaces, commas or semicolons, and match
+  // registration, callsign or hex code.
   const watch = String(s.watchlist || "").toUpperCase().split(/[\s,;]+/).filter(Boolean);
   const ids = [ac.r, (ac.flight || "").trim(), ac.hex].filter(Boolean).map(x => String(x).toUpperCase());
   if (watch.length && ids.some(id => watch.includes(id))) return { kind: "watch", label: "Watchlist", emoji: "⭐", tag: "star", priority: 4 };
@@ -171,12 +222,16 @@ function specialKind(ac, s) {
  * Returns { t: seconds until CPA, d: CPA distance nm, lat, lon } or null if not moving / moving away.
  */
 function approachOf(ac, lat, lon) {
+  // Planes slower than 30 kt are on the ground or hovering; no useful prediction.
   if (typeof ac.gs !== "number" || typeof ac.track !== "number" || ac.gs < 30) return null;
+  // Work on a flat local grid in nautical miles centred on you (fine over a few dozen nm).
   const kx = 60 * Math.cos(lat * Math.PI / 180);         // nm per degree of longitude
   const x = (ac.lon - lon) * kx, y = (ac.lat - lat) * 60;  // nm east / north of you
   const v = ac.gs / 3600, tr = ac.track * Math.PI / 180;   // nm per second
   const vx = v * Math.sin(tr), vy = v * Math.cos(tr);
+  // Time when the plane is closest: minimise |position + velocity * t|.
   const t = -(x * vx + y * vy) / (v * v);
+  // Negative time means the closest point is already behind it (moving away).
   if (t <= 0) return null;
   const cx = x + vx * t, cy = y + vy * t;
   return { t, d: Math.hypot(cx, cy), lat: lat + cy / 60, lon: lon + cx / kx };
@@ -187,6 +242,8 @@ function nearestMetar(list, lat, lon) {
   return (list || []).filter(m => typeof m.lat === "number" && m.rawOb)
     .map(m => ({ m, d: distanceNm(lat, lon, m.lat, m.lon) })).sort((a, b) => a.d - b.d)[0] || null;
 }
+// How much of the sky each METAR cloud code covers, from 0 (clear) to 4 (overcast).
+// VV (vertical visibility) means the sky is obscured, so it counts as overcast.
 const COVER_RANK = { SKC: 0, CLR: 0, NSC: 0, NCD: 0, CAVOK: 0, FEW: 1, SCT: 2, BKN: 3, OVC: 4, OVX: 4, VV: 4 };
 /** Cloud picture from a METAR: the densest layer with a base at or below maxFt. */
 function cloudState(metar, maxFt) {
@@ -209,28 +266,41 @@ function logStats(entries) {
 }
 
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+/** Nearest 8-point compass direction for a bearing, e.g. 100 -> "E". */
 const compass = deg => COMPASS[Math.round(deg / 45) % 8];
 
+// Under Node (tests) export the pure functions; in the browser `module` doesn't exist.
 if (typeof module !== "undefined") {
   module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots, specialKind, logStats, approachOf, nearestMetar, cloudState };
 }
 
 /* ---------- browser app ---------- */
 
+// Everything below only runs in a browser. It's wrapped in one function so its
+// variables don't leak into the page's global scope.
 if (typeof window !== "undefined") (function app() {
+  // Shorthand for document.getElementById.
   const $ = id => document.getElementById(id);
+  // Persistent state lives in localStorage:
+  //   overhead.settings     the settings object (merged over DEFAULTS)
+  //   overhead.seen         hex -> last alert time, for the cooldown
+  //   overhead.history      the alert log
+  //   overhead.seenSpecial  last special-alert time per plane
   let settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("overhead.settings") || "{}"));
   let seen = JSON.parse(localStorage.getItem("overhead.seen") || "{}");
   let history = JSON.parse(localStorage.getItem("overhead.history") || "[]");
   const seenSpecial = JSON.parse(localStorage.getItem("overhead.seenSpecial") || "{}");
+  // The latest classified planes from the most recent poll (see classify()).
   let planes = [];
   let planeXY = [], selectedHex = null;   // tap-to-select on the radar
   // Breadcrumb trails: hex -> [{t, lat, lon}], kept for settings.trailSec seconds.
   const trails = new Map();
+  /** Add each plane's newest position to its trail, and drop points older than the window. */
   function recordTrails() {
     const now = Date.now(), keep = (settings.trailSec || 15) * 1000;
     for (const p of planes) {
       const key = p.ac.hex; if (!key) continue;
+      // seen_pos = seconds since this position was received, so back-date it.
       const t = now - (p.ac.seen_pos || 0) * 1000;
       const list = trails.get(key) || [];
       const last = list[list.length - 1];
@@ -243,28 +313,37 @@ if (typeof window !== "undefined") (function app() {
       if (now - list[list.length - 1].t > keep) trails.delete(k);
     }
   }
+  // Reference data, loaded in the background; the radar redraws when each arrives.
+  // airports: [code, name, lat, lon, size]; navaids: [ident, name, lat, lon, type, kHz].
   let airports = [];
   fetch("aircraft_types.json").then(r => r.json()).then(t => { setTypeNames(t); renderList(); }).catch(() => {});
   let navaids = [];
   fetch("navaids.json").then(r => r.json()).then(n => { navaids = n; draw(); }).catch(() => {});
   fetch("airports.json").then(r => r.json()).then(a => { airports = a; draw(); }).catch(() => {});
+  // timer = polling timer; wakeLock keeps the screen on; swReg = service worker registration.
   let timer = null, wakeLock = null, swReg = null;
 
   const nativeApp = !!window.__ovNative;   // running inside the iOS/Mac app shell
+  // The service worker (sw.js) lets the web version open offline and show notifications.
+  // The native apps serve files themselves, so they skip it.
   if (!nativeApp && navigator.serviceWorker) {
     try { navigator.serviceWorker.register("sw.js").then(r => (swReg = r)).catch(() => {}); } catch {}
   }
 
+  // On iPhone, Safari only allows notifications for web apps added to the Home Screen,
+  // so show a hint when the page is open in a normal Safari tab.
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
   const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   if (isIOS && !standalone && !nativeApp) $("iosHint").hidden = false;
 
+  /** Update the status line at the top; cls colours the dot ("live" = green, "err" = red, none = idle). */
   function setStatus(text, cls) {
     $("statusText").textContent = text;
     $("dot").className = "dot" + (cls ? " " + cls : "");
   }
 
   /* settings form */
+  /** Copy the current settings into the settings form's fields. */
   function fillForm() {
     $("lat").value = settings.lat ?? ""; $("lon").value = settings.lon ?? "";
     $("radius").value = settings.radiusNm; $("maxAlt").value = settings.maxAltFt;
@@ -278,7 +357,9 @@ if (typeof window !== "undefined") (function app() {
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
   }
+  /** Read the settings form back into `settings` (with defaults and minimums) and save it. */
   function readForm() {
+    // Parse a number field; fall back to the default if it's empty or invalid.
     const num = (id, d) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : d; };
     settings = {
       lat: num("lat", null), lon: num("lon", null),
@@ -295,18 +376,23 @@ if (typeof window !== "undefined") (function app() {
     localStorage.setItem("overhead.settings", JSON.stringify(settings));
   }
   // Sliders: show the value beside each label and apply changes right away.
+  // Each slider id -> how to show its value next to the label.
   const SLIDER_TEXT = {
     radius: v => `${v} nm`, viewR: v => `${v} nm`, cooldown: v => `${v} min`,
     maxAlt: v => (+v === 0 ? "no limit" : `${(+v).toLocaleString("en-US")} ft`),
     trailSec: v => `${v} s`, approachSec: v => `${v} s`,
   };
+  /** Refresh every slider's value label. */
   function showSliders() { for (const [id, f] of Object.entries(SLIDER_TEXT)) $(id + "Val").textContent = f($(id).value); }
+  // "input" fires while dragging (live preview); "change" fires on release, when it's
+  // worth redrawing the list and restarting the poll timer with the new settings.
   for (const id of Object.keys(SLIDER_TEXT)) {
     $(id).addEventListener("input", () => { showSliders(); readForm(); draw(); });
     $(id).addEventListener("change", () => { readForm(); draw(); renderList(); if (running) schedule(); });
   }
   fillForm(); showSliders();
 
+  // Checkboxes and fields that take effect as soon as they change.
   $("sweep_on").onchange = () => { readForm(); startSweep(); };
   $("clouds_on").onchange = () => { readForm(); refreshMetar(true); setupClouds(); };
   $("cloudMaxFt").onchange = () => { readForm(); setupClouds(); };
@@ -315,11 +401,14 @@ if (typeof window !== "undefined") (function app() {
   $("autoLocate").onchange = () => readForm();
   $("trails").onchange = () => { readForm(); draw(); if (running) schedule(); };
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
+  // Save: apply everything, flash "Saved", and poll at once if watching.
   $("saveBtn").onclick = () => {
     readForm(); $("saved").textContent = "Saved"; setTimeout(() => ($("saved").textContent = ""), 1500);
     draw(); refreshMetar(true); if (running) poll().then(schedule);
   };
   // Location: one helper used by the Settings button and the first-run prompt.
+  // ok(lat, lon) or fail(message) is called exactly once; `guard` is our own 20 s
+  // timeout in case the browser never answers (some never call back at all).
   function locate(ok, fail) {
     if (!navigator.geolocation) return fail("Location isn't available here. Type your latitude and longitude instead.");
     let done = false;
@@ -330,12 +419,15 @@ if (typeof window !== "undefined") (function app() {
       once(err => fail("Couldn't get your location" + (err && err.message ? `: ${err.message}` : "."))),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   }
+  /** Use a new location: fill the form, save, redraw, refresh weather, and start
+   *  (or restart) watching from there. */
   function applyLocation(lat, lon) {
     $("lat").value = (+lat).toFixed(5); $("lon").value = (+lon).toFixed(5);
     readForm(); draw(); refreshMetar(true);
     lastFix = Date.now();
     if (running) poll().then(schedule); else startWatching();
   }
+  // Settings > "Use my current location".
   $("locBtn").onclick = () => {
     $("locBtn").textContent = "Locating…";
     locate((lat, lon) => { $("locBtn").textContent = "Use my current location"; applyLocation(lat, lon); },
@@ -348,7 +440,9 @@ if (typeof window !== "undefined") (function app() {
     $("locMsg").textContent = ""; $("locManual").hidden = true;
     if (!dlg.open) dlg.showModal ? dlg.showModal() : dlg.setAttribute("open", "");
   }
+  /** Close the location dialog (with a fallback for browsers without <dialog> support). */
   function closeLocDialog() { const dlg = $("locDialog"); dlg.close ? dlg.close() : dlg.removeAttribute("open"); }
+  // Dialog buttons: use the device location, or type coordinates by hand.
   $("locUse").onclick = () => {
     $("locUse").disabled = true; $("locMsg").textContent = "Finding your location…";
     locate((lat, lon) => { $("locUse").disabled = false; applyLocation(lat, lon); closeLocDialog(); },
@@ -362,6 +456,7 @@ if (typeof window !== "undefined") (function app() {
   };
 
   /* notifications */
+  /** The alerts button reads "Alerts on" once notification permission is granted. */
   function updateNotifBtn() {
     const ok = "Notification" in window && Notification.permission === "granted";
     $("notifBtn").textContent = ok ? "Alerts on" : "Enable alerts";
@@ -377,10 +472,15 @@ if (typeof window !== "undefined") (function app() {
     updateNotifBtn();
   };
 
+  /** Send one alert everywhere it should go: a system notification (via the service
+   *  worker on the web, or the native shim in the apps), an ntfy push if a topic is set,
+   *  and a vibration (longer for emergencies). `special` is a specialKind() result or similar. */
   async function sendAlert(d, special) {
     if ("Notification" in window && Notification.permission === "granted") {
+      // tag = title, so a repeat alert for the same plane replaces the old one instead of stacking.
       const opts = { body: d.body, icon: "icon-192.png", badge: "icon-192.png", tag: d.title, data: { url: d.link } };
       try {
+        // Notifications via the service worker work in more places (Android Chrome needs it).
         const reg = nativeApp ? null : swReg || (await navigator.serviceWorker?.getRegistration());
         if (reg) await reg.showNotification(d.title, opts); else new Notification(d.title, opts);
       } catch (e) { console.warn("notification failed", e); }
@@ -395,12 +495,16 @@ if (typeof window !== "undefined") (function app() {
     }
     if (navigator.vibrate) navigator.vibrate(special && special.kind === "emergency" ? [400, 100, 400, 100, 400] : [200, 100, 200]);
   }
+  // "Send test alert" button: a made-up plane so you can check alerts work.
   $("testBtn").onclick = () => sendAlert({
     title: "UAL1234 overhead", link: "https://globe.adsb.lol/",
     body: "Boeing 737-900 (B739)\n8,500 ft ↓ · 245 kt (282 mph)\n0.8 nm away",
   });
 
   /* data */
+  /** Fetch JSON with no caching, cookies or referrer. A network-level failure in the
+   *  browser almost always means the site doesn't allow cross-origin requests (CORS),
+   *  so say that; HTTP errors include the server's own error message if it sent one. */
   async function fetchJSON(url) {
     let r;
     try {
@@ -417,17 +521,25 @@ if (typeof window !== "undefined") (function app() {
   }
   // A relay (scanner --serve on your computer, or the Vercel api/aircraft function) fetches feeds server-side.
   // In the iOS/Mac app the native shell answers the same /api/... paths itself (window.__ovRelay).
+  // Pages served by our own relay (anything but GitHub Pages over http/https) can use same-origin /api/.
   const servedByRelay = !/github\.io$/.test(location.hostname) && location.protocol.startsWith("http");
+  // Which relay to use, in order: the native app's built-in one, the one set in Settings,
+  // or the server this page came from. Empty string = no relay available.
   const relayBase = () => (window.__ovRelay || settings.relayUrl || (servedByRelay ? location.origin : "")).replace(/\/$/, "");
+  /** Fetch aircraft around the saved location from one named source: "relay",
+   *  "opensky", or a key of SOURCES. Always returns readsb-style aircraft objects. */
   async function fetchFrom(name) {
     const lat = settings.lat, lon = settings.lon;
     if (name === "relay") {
       if (!relayBase()) throw new Error("no relay URL set");
+      // Ask for a little more than the radar range, capped at the relay's 50 nm limit.
       const r = Math.min(50, Math.ceil(Math.max(settings.viewNm, settings.radiusNm)) + 1);
       const d = await fetchJSON(`${relayBase()}/api/aircraft?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&r=${r}`);
       return d.ac || [];
     }
     if (name === "opensky") {
+      // OpenSky wants a lat/lon box rather than a radius. A degree of longitude
+      // shrinks with latitude, hence the cos().
       const dLat = settings.viewNm / 60, dLon = dLat / Math.cos(lat * Math.PI / 180);
       const q = `lamin=${(lat - dLat).toFixed(3)}&lomin=${(lon - dLon).toFixed(3)}&lamax=${(lat + dLat).toFixed(3)}&lomax=${(lon + dLon).toFixed(3)}`;
       return fromOpenSky(await fetchJSON(`https://opensky-network.org/api/states/all?${q}`));
@@ -436,8 +548,12 @@ if (typeof window !== "undefined") (function app() {
     const d = await fetchJSON(SOURCES[name](lat.toFixed(4), lon.toFixed(4), r));
     return d.ac || d.aircraft || [];
   }
+  // The source that worked last time is tried first next time (remembered across launches).
   let workingSource = localStorage.getItem("overhead.workingSource");
+  // The source that answered the latest poll, shown in the status line.
   let activeSource = null;
+  /** Get the aircraft list from the chosen source, or in "auto" mode from the relay
+   *  (if any) and then each public feed in turn. Throws with every source's error if all fail. */
   async function fetchAircraft() {
     if (settings.source === "local") {
       activeSource = "local";
@@ -463,6 +579,8 @@ if (typeof window !== "undefined") (function app() {
   }
   // Feeds like OpenSky don't include aircraft type: look it up (best effort, cached).
   const typeCache = JSON.parse(localStorage.getItem("overhead.types") || "{}");
+  // Fills in type, description, registration and owner from hexdb.io when the feed left
+  // them out. Failures are cached as null so a plane is only looked up once.
   async function enrich(ac) {
     if (ac.t || !ac.hex) return;
     const hex = ac.hex.toLowerCase();
@@ -473,9 +591,12 @@ if (typeof window !== "undefined") (function app() {
       } catch { typeCache[hex] = null; }
       localStorage.setItem("overhead.types", JSON.stringify(typeCache));
     }
+    // Only fill gaps; never overwrite what the feed itself said.
     if (typeCache[hex]) for (const [k, v] of Object.entries(typeCache[hex])) if (v && !ac[k]) ac[k] = v;
   }
 
+  /** Queue the next poll. Polls are slower for OpenSky (tight free quota) and faster while
+   *  trails are on (smoother dots). Uses setTimeout, not setInterval, so polls never overlap. */
   function schedule() {
     clearTimeout(timer);
     if (!running) return;
@@ -483,6 +604,8 @@ if (typeof window !== "undefined") (function app() {
       activeSource === "opensky" ? OPENSKY_POLL_MS : settings.trails ? TRAIL_POLL_MS : POLL_MS);
   }
 
+  /** One update cycle: fetch planes, fire any alerts that are due (overhead, special and
+   *  approach), save the log, then refresh the list, log, radar and photo pane. */
   async function poll() {
     if (settings.lat == null || settings.lon == null) {
       setStatus("Set your location to start", "err"); askForLocation(); return;
@@ -492,8 +615,10 @@ if (typeof window !== "undefined") (function app() {
       recordTrails();
       const due = dueAlerts(planes, seen, settings.cooldownMin, Date.now());
       localStorage.setItem("overhead.seen", JSON.stringify(seen));
+      // Every alert is also recorded in the log (newest first).
       const logEntry = (p, d, kind) => history.unshift({ t: Date.now(), title: d.title, body: d.body, link: d.link,
         kind, hex: p.ac.hex, r: p.ac.r, cs: (p.ac.flight || "").trim(), type: p.ac.t, alt: p.alt });
+      // 1. Overhead alerts: planes inside the radius that haven't alerted within the cooldown.
       for (const p of due) {
         await enrich(p.ac);
         const d = describe(p), sp = specialKind(p.ac, settings);
@@ -501,6 +626,7 @@ if (typeof window !== "undefined") (function app() {
         logEntry(p, d, "overhead");
         sendAlert(d, sp);
       }
+      // 2. Special alerts (emergency, watchlist, military, helicopter): anywhere on the radar.
       // special alerts fire anywhere within radar range, once per aircraft per cooldown
       const now = Date.now();
       for (const p of planes) {
@@ -516,6 +642,7 @@ if (typeof window !== "undefined") (function app() {
         logEntry(p, d, sp.kind);
         sendAlert(d, sp);
       }
+      // 3. Approach alerts: see approachOf(). Skipped if the plane already alerted as overhead.
       // approach alerts: predicted to pass within the overhead radius soon
       if (settings.approach !== false) for (const p of planes) {
         if (p.overhead || p.alt === "ground") continue;
@@ -529,11 +656,14 @@ if (typeof window !== "undefined") (function app() {
         await enrich(p.ac);
         const d = describe(p), sp = specialKind(p.ac, settings);
         const from = compass(p.brg);
+        // Round the countdown to 5 s (minimum 5) so it doesn't look falsely precise.
         d.title = `${sp ? sp.emoji + " " : ""}${p.ac.r || d.callsign} overhead in ~${Math.max(5, Math.round(a.t / 5) * 5)} s from the ${from}`;
+        // Replace the "x nm away" line with where it will pass and where it is now.
         d.body = d.body.replace(/\n[^\n]*nm away/, `\nPasses ${a.d.toFixed(1)} nm from you, now ${p.dist.toFixed(1)} nm ${from}`);
         logEntry(p, d, "approach");
         sendAlert(d, { kind: "approach", tag: "eyes", priority: 4 });
       }
+      // Forget expired special/approach keys, and keep at most 31 days / 5,000 log entries.
       for (const k of Object.keys(seenSpecial)) if (now - seenSpecial[k] > settings.cooldownMin * 60000) delete seenSpecial[k];
       localStorage.setItem("overhead.seenSpecial", JSON.stringify(seenSpecial));
       history = history.filter(h => now - h.t < 31 * 86400000).slice(0, 5000);
@@ -547,7 +677,9 @@ if (typeof window !== "undefined") (function app() {
     renderList(); renderLog(); draw(); renderPhoto();
   }
 
+  // True while watching (polling); toggled by the Start/Stop button.
   let running = false;
+  /** Start polling, the radar sweep and cloud animation, and keep the screen awake. */
   async function startWatching() {
     if (running) return;
     readForm();
@@ -555,8 +687,10 @@ if (typeof window !== "undefined") (function app() {
     running = true; startSweep(); startClouds();
     $("startBtn").textContent = "Stop";
     await poll(); schedule();
+    // Screen Wake Lock keeps the phone from sleeping while the radar is open (where supported).
     try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
   }
+  /** Stop polling and animations and let the screen sleep again. */
   function stopWatching() {
     running = false; clearTimeout(timer); startSweep(); startClouds();
     $("startBtn").textContent = "Start watching"; setStatus("Paused");
@@ -567,7 +701,10 @@ if (typeof window !== "undefined") (function app() {
   // Every launch: refresh the location quietly and start watching on its own.
   // With a saved location, watching starts at once and moves when the new fix arrives.
   // With none, the location prompt appears only if the automatic attempt fails.
+  // lastFix = when we last got a location; locating = an automatic attempt is in progress.
   let lastFix = 0, locating = false;
+  /** Quietly get a fresh location and apply it. Only if there's no saved location at all
+   *  does a failure open the location prompt (with the error and the manual fields). */
   function autoLocate() {
     if (locating || settings.autoLocate === false) return;
     locating = true;
@@ -577,12 +714,15 @@ if (typeof window !== "undefined") (function app() {
              if (settings.lat == null) { setStatus("Set your location to start", "err"); askForLocation(); $("locMsg").textContent = msg; $("locManual").hidden = false; }
            });
   }
+  /** What to do when the app opens (see the comment above). */
   function launch() {
     if (settings.lat != null && settings.lon != null) startWatching();
     else if (settings.autoLocate !== false) setStatus("Finding your location…");
     if (settings.autoLocate !== false) autoLocate();
     else if (settings.lat == null) setTimeout(askForLocation, 300);
   }
+  // Returning to the app: browsers throttle or freeze timers in the background, so poll
+  // right away, and ask for a new wake lock (it is dropped whenever the page is hidden).
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState !== "visible") return;
     // coming back after a while counts as opening the app again
@@ -594,7 +734,11 @@ if (typeof window !== "undefined") (function app() {
   });
 
   /* rendering */
+  // Escape text for safe insertion into HTML (feed data is untrusted).
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  /** Rebuild the plane list under the radar: up to 30 planes within radar range, nearest
+   *  first, with overhead planes and the selected plane highlighted. Tapping the callsign
+   *  opens the live map; tapping elsewhere on a row selects the plane. */
   function renderList() {
     const shown = planes.filter(p => p.dist <= settings.viewNm).slice(0, 30);
     $("list").innerHTML = shown.length ? shown.map(p => {
@@ -608,17 +752,23 @@ if (typeof window !== "undefined") (function app() {
   }
   // Right-side pane: photo of the closest aircraft currently overhead (Planespotters.net).
   const photoCache = new Map(); // hex -> photo object, or null if none
+  // Hex of the plane whose photo is on screen, so repeated polls only refresh its text.
   let photoShownFor = null;
   // Photo sources, in order: 1. Planespotters.net, 2. Airport-Data.com (both by hex/registration),
   // 3. keyless image search by registration (Openverse, Wikimedia Commons), 4. a Wikipedia photo of the same type flagged as not the actual aircraft.
+  /** Try each URL in order and return the first JSON answer (used for "direct, then relay"). */
   async function tryJSON(urls) {
     for (const u of urls) { try { return await fetchJSON(u); } catch {} }
     throw new Error("unreachable");
   }
+  /** Find a photo for an aircraft, going down the list of sources above. Returns a photo
+   *  object {src, thumb?, link, credit, site, generic?}, null if the sources answered but
+   *  had nothing, or undefined if none could be reached (so we try again later). */
   async function fetchPhoto(ac) {
     const hex = (ac.hex || "").toLowerCase();
     if (photoCache.has(hex)) return photoCache.get(hex);
     const reg = encodeURIComponent(ac.r || "");
+    // Each source is tried directly first, then through the relay if the browser blocks it.
     const relay = relayBase() ? `${relayBase()}/api/photo?hex=${encodeURIComponent(hex)}&reg=${reg}` : null;
     let reached = false, ph = null;
     try {
@@ -632,6 +782,8 @@ if (typeof window !== "undefined") (function app() {
                                relay && relay + "&src=airportdata"].filter(Boolean));
       reached = true;
       const p = (d.data || [])[0];
+      // Airport-Data links a small thumbnail; drop "/thumbnails/" for the full-size image
+      // (the thumbnail stays as a fallback in case that fails to load).
       if (p && p.image) ph = { src: p.image.replace("/thumbnails/", "/"), thumb: p.image, link: p.link, credit: `© ${p.photographer}`, site: "Airport-Data.com" };
     } catch {}
     // 3. free, keyless image search by tail number: Openverse (openly licensed photos, incl. Flickr)
@@ -640,9 +792,11 @@ if (typeof window !== "undefined") (function app() {
     if (!ph && ac.r) ph = await commonsPhoto(ac.r);
     // 4. generic photo of the same type, shown with a NOT ACTUAL AIRCRAFT banner
     if (!ph) ph = await typePhoto(ac);
+    // Only cache a definite answer; if nothing was reachable, try again next time.
     if (ph || reached) photoCache.set(hex, ph);
     return ph || (reached ? null : undefined);
   }
+  /** Openverse search for photos of this exact tail number (dashes ignored when matching). */
   async function openversePhoto(reg) {
     const want = reg.toUpperCase().replace(/-/g, "");
     const urls = [`https://api.openverse.org/v1/images/?q=${encodeURIComponent(reg)}&page_size=10&mature=false`,
@@ -653,6 +807,7 @@ if (typeof window !== "undefined") (function app() {
       // only accept results whose title or tags actually mention the tail number
       const p = (d.results || []).find(r => norm(r.title).includes(want) || (r.tags || []).some(t => norm(t.name) === want));
       if (!p) return null;
+      // Turn Openverse's licence code into a readable credit, e.g. "CC BY-SA 2.0".
       const l = String(p.license || "").toLowerCase();
       const lic = !l ? "" : l === "pdm" ? "Public domain" : l === "cc0" ? "CC0" : `CC ${l.toUpperCase()} ${p.license_version || ""}`.trim();
       return { src: p.url, thumb: p.thumbnail, link: p.foreign_landing_url || p.url,
@@ -666,17 +821,23 @@ if (typeof window !== "undefined") (function app() {
       const d = await fetchJSON(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search` +
         `&gsrnamespace=6&gsrsearch=${encodeURIComponent(`"${reg}"`)}&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=800`);
       const pages = Object.values((d.query || {}).pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+      // The file name must mention the registration and be an image (not a PDF or video).
       const page = pages.find(p => p.title.toUpperCase().replace(/-/g, "").includes(want) && /\.(jpe?g|png|webp)$/i.test(p.title));
       const ii = page && (page.imageinfo || [])[0];
       if (!ii) return null;
       const meta = ii.extmetadata || {};
+      // The artist field is HTML; strip the tags for the credit line.
       const artist = ((meta.Artist || {}).value || "").replace(/<[^>]*>/g, "").trim() || "Wikimedia Commons contributor";
       const lic = (meta.LicenseShortName || {}).value || "";
       return { src: ii.thumburl || ii.url, link: ii.descriptionurl, credit: `© ${artist}${lic ? ` (${lic})` : ""}`, site: "Wikimedia Commons" };
     } catch { return null; }
   }
+  // Type name -> example photo (or null), so each model is only looked up once.
   const typePhotoCache = new Map();
+  /** Example photo of the same aircraft model: the lead image of the top Wikipedia search
+   *  result for "<model name> aircraft". Marked generic so it gets the NOT ACTUAL banner. */
   async function typePhoto(ac) {
+    // Some names list variants ("A / B"); search for the first one.
     const name = (TYPE_NAMES[ac.t] || (ac.desc ? titleCase(ac.desc) : "")).split(" / ")[0];
     if (!name) return null;
     if (typePhotoCache.has(name)) return typePhotoCache.get(name);
@@ -691,6 +852,8 @@ if (typeof window !== "undefined") (function app() {
     typePhotoCache.set(name, ph);
     return ph;
   }
+  /** Fill the right-hand pane with the selected plane, or else the closest overhead plane:
+   *  its photo (from fetchPhoto), credit, and registration/type/altitude/speed/distance. */
   async function renderPhoto() {
     const box = $("photoBody");
     let p = selectedHex && planes.find(x => x.ac.hex === selectedHex);
@@ -709,7 +872,9 @@ if (typeof window !== "undefined") (function app() {
     photoShownFor = hex;
     box.innerHTML = `<div class="noimg">Loading photo…</div><div class="info">${info}</div>`;
     const ph = await fetchPhoto(p.ac);
+    // Another plane may have been chosen while this photo loaded; if so, drop this one.
     if (photoShownFor !== hex) return;
+    // If the full-size image fails to load, the onerror handler swaps in the thumbnail once.
     const img = ph ? `<a class="phwrap" href="${esc(ph.link)}" target="_blank" rel="noopener"><img class="ph" src="${esc(ph.src)}"
         ${ph.thumb ? `onerror="this.onerror=null;this.src='${esc(ph.thumb)}'"` : ""} alt="${ph.generic ? "Example photo of the same type" : "Photo of " + esc(p.ac.r || d.callsign)}">
         ${ph.generic ? `<div class="notactual">NOT ACTUAL AIRCRAFT ${esc(p.ac.r || d.callsign)}<br><small>Same type, different plane</small></div>` : ""}</a>
@@ -718,10 +883,13 @@ if (typeof window !== "undefined") (function app() {
     box.innerHTML = img + `<div class="info">${info}</div>`;
   }
 
+  /** Select a plane by hex (or clear with null). On narrow screens, scroll the photo pane into view. */
   function select(hex) {
     selectedHex = hex || null; draw(); renderPhoto(); renderList();
     if (hex && window.matchMedia("(max-width: 999px)").matches) $("photoPane").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
+  // Tap on the radar: pick the plane drawn nearest the tap. The canvas is drawn at a
+  // higher resolution than it's shown, so scale the tap position into canvas pixels.
   $("radar").addEventListener("click", e => {
     const c = $("radar"), r = c.getBoundingClientRect();
     const x = (e.clientX - r.left) * (c.width / r.width), y = (e.clientY - r.top) * (c.height / r.height);
@@ -729,18 +897,23 @@ if (typeof window !== "undefined") (function app() {
     for (const pt of planeXY) { const d = Math.hypot(pt.x - x, pt.y - y); if (d < bestD) { bestD = d; best = pt; } }
     select(best ? best.hex : null);
   });
+  // Tap on a list row selects that plane (links inside the row still just open).
   $("list").addEventListener("click", e => {
     if (e.target.closest("a")) return;
     const row = e.target.closest("[data-hex]"); if (row) select(row.dataset.hex);
   });
   $("paneClear").onclick = () => select(null);
 
+  /** Start and end times (ms) for the log's period picker: today, yesterday or the last 7 days. */
   function logRange() {
     const v = $("logRange").value, d0 = new Date(); d0.setHours(0, 0, 0, 0);
     const day = 86400000, start = d0.getTime();
     return v === "yesterday" ? [start - day, start] : v === "week" ? [start - 6 * day, Infinity] : [start, Infinity];
   }
+  // Hour number -> "3 PM" (or "15" etc.) in the user's own locale.
   const hourName = h => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric" });
+  /** Draw the Log tab for the chosen period: a summary line, an hour-by-hour bar chart and
+   *  the top 5 types (counting overhead passes only), and the list of every alert. */
   function renderLog() {
     const [from, to] = logRange();
     const entries = history.filter(h => h.t >= from && h.t < to);
@@ -765,7 +938,10 @@ if (typeof window !== "undefined") (function app() {
   $("logRange").onchange = renderLog;
 
   // Map underlay: Esri World Dark Gray Canvas tiles (no API key needed), drawn faintly inside the radar circle.
+  // Tile key "z/x/y" -> Image; capped at 300 tiles, oldest dropped first.
   const tileCache = new Map();
+  /** The map tile at zoom z, column x, row y, or null until it has loaded (loading it
+   *  triggers a redraw). */
   function tileImg(z, x, y) {
     const key = `${z}/${x}/${y}`;
     let img = tileCache.get(key);
@@ -780,15 +956,20 @@ if (typeof window !== "undefined") (function app() {
     return img.complete && img.naturalWidth ? img : null;
   }
   // Draw slippy-map tiles (z/x/y, tileSize px each) centred on your location, clipped to the radar circle.
+  // The maths: convert your lat/lon to "world pixel" coordinates in Web Mercator at zoom z,
+  // work out how many canvas pixels one tile pixel covers at the current radar range (k),
+  // then draw every tile that overlaps the canvas, offset so your location is at the centre.
   function drawTiles(g, C, R, z, tileSize, alpha, getImg) {
     const lat = settings.lat, lon = settings.lon;
     const pxPerNm = R / settings.viewNm;
     const nmPerPxZ0 = 156543.03392 * Math.cos(lat * Math.PI / 180) / 1852;    // nm per 256-px-tile pixel at zoom 0
     const k = nmPerPxZ0 * 256 / tileSize / 2 ** z * pxPerNm;                   // canvas px per tile px
+    // n = size of the whole world in pixels at this zoom; (wpx, wpy) = you, in those pixels.
     const n = tileSize * 2 ** z;
     const wpx = (lon + 180) / 360 * n;
     const sl = Math.sin(lat * Math.PI / 180);
     const wpy = (0.5 - Math.log((1 + sl) / (1 - sl)) / (4 * Math.PI)) * n;
+    // Half the canvas width, measured in tile pixels.
     const half = C / k;
     g.save();
     g.beginPath(); g.arc(C, C, R, 0, 2 * Math.PI); g.clip();
@@ -796,12 +977,14 @@ if (typeof window !== "undefined") (function app() {
     for (let tx = Math.floor((wpx - half) / tileSize); tx <= Math.floor((wpx + half) / tileSize); tx++) {
       for (let ty = Math.floor((wpy - half) / tileSize); ty <= Math.floor((wpy + half) / tileSize); ty++) {
         if (ty < 0 || ty >= 2 ** z) continue;
+        // Wrap x around the date line; rows above/below the map (ty out of range) are skipped.
         const img = getImg(z, ((tx % 2 ** z) + 2 ** z) % 2 ** z, ty);
         if (img) g.drawImage(img, C + (tx * tileSize - wpx) * k, C + (ty * tileSize - wpy) * k, tileSize * k + 0.5, tileSize * k + 0.5);
       }
     }
     g.restore();
   }
+  /** Draw the dark street map under the radar at the zoom that best fits the radar range. */
   function drawMap(g, C, R) {
     const pxPerNm = R / settings.viewNm;
     const nmPerTilePxZ0 = 156543.03392 * Math.cos(settings.lat * Math.PI / 180) / 1852;
@@ -813,8 +996,10 @@ if (typeof window !== "undefined") (function app() {
   }
 
   // Weather layer: RainViewer precipitation radar (free, no key; max zoom 7, refreshed every 10 min).
+  // wx = the latest radar frame (host + path from RainViewer); fetched = when we last checked.
   let wx = { host: null, path: null, time: 0, fetched: 0 };
   const wxCache = new Map();
+  /** Check for a newer weather radar frame at most every 5 minutes; clears cached tiles when it changes. */
   async function refreshWeather() {
     if (settings.weather === false || Date.now() - wx.fetched < 5 * 60000) return;
     wx.fetched = Date.now();
@@ -824,6 +1009,7 @@ if (typeof window !== "undefined") (function app() {
       if (last && last.path !== wx.path) { wx = { host: d.host, path: last.path, time: last.time, fetched: wx.fetched }; wxCache.clear(); draw(); }
     } catch { wx.fetched = Date.now() - 4 * 60000; }   // retry in about a minute
   }
+  /** A weather radar tile for the current frame, or null until loaded (like tileImg). */
   function wxImg(z, x, y) {
     const key = `${wx.path}/${z}/${x}/${y}`;
     let img = wxCache.get(key);
@@ -836,6 +1022,7 @@ if (typeof window !== "undefined") (function app() {
     }
     return img.complete && img.naturalWidth ? img : null;
   }
+  /** Overlay rain/snow at zoom 7 (RainViewer's limit), scaled to fit the radar. */
   function drawWeather(g, C, R) {
     if (!wx.path) return;
     drawTiles(g, C, R, 7, 512, 0.7, wxImg);
@@ -843,7 +1030,10 @@ if (typeof window !== "undefined") (function app() {
 
   // Cloud layer from the nearest METAR: drifting clouds for FEW/SCT/BKN layers below cloudMaxFt,
   // a see-through overcast sheet for OVC. Drawn on its own canvas between the radar and the sweep.
+  // metar = the nearest station's latest report (plus its distance); fetched every 15 min.
   let metar = null, metarFetched = 0;
+  /** Fetch METARs around you (directly, else via the relay), keep the nearest station's,
+   *  and rebuild the cloud layer. force = ignore the 15-minute wait (e.g. after moving). */
   async function refreshMetar(force) {
     if (settings.lat == null) return;   // the METAR pane shows even when the cloud layer is off
     if (!force && Date.now() - metarFetched < 15 * 60000) return;
@@ -857,6 +1047,9 @@ if (typeof window !== "undefined") (function app() {
     } catch { metarFetched = Date.now() - 13 * 60000; }   // retry in ~2 minutes
     setupClouds();
   }
+  // Four soft cloud images drawn once at startup from overlapping white radial gradients,
+  // with puff positions varied by index so they don't all look the same. The cloud layer
+  // stamps these around instead of drawing clouds from scratch every frame.
   const cloudSprites = (() => {
     if (typeof document === "undefined") return [];
     const out = [];
@@ -875,12 +1068,18 @@ if (typeof window !== "undefined") (function app() {
     }
     return out;
   })();
+  // clouds = positions/sizes of the drifting cloud sprites; cloudLevel = current sky
+  // category; cloudFrame/cloudLast = animation frame handle and last frame time.
   let clouds = [], cloudLevel = "clear", cloudFrame = null, cloudLast = 0;
+  /** Rebuild the cloud layer for the current METAR. Clouds are only re-scattered when the
+   *  sky category changes, so they don't jump around on every refresh. */
   function setupClouds() {
     const st = metar ? cloudState(metar, settings.cloudMaxFt || 8000) : { level: "clear", layers: [], low: [] };
     if (st.level !== cloudLevel || !clouds.length) {
       cloudLevel = st.level;
       const count = { clear: 0, few: 8, sct: 24, bkn: 64, ovc: 10 }[cloudLevel];   // ~1/3 are inside the radar at any moment
+      // Clouds are scattered over an area 200 px larger than the 1040 px canvas on every
+      // side, so they can drift in from off-screen. Overcast uses fewer, bigger clouds.
       const W = 1040, span = W + 400;
       clouds = Array.from({ length: count }, (_, i) => ({
         x: Math.random() * span - 200, y: Math.random() * span - 200,
@@ -890,6 +1089,8 @@ if (typeof window !== "undefined") (function app() {
     renderMetarLine(st);
     startClouds();
   }
+  /** Fill the weather pane with the nearest METAR decoded into plain language
+   *  (wind, visibility, clouds, temperature, pressure), plus the raw report. */
   function renderMetarPane() {
     const pane = $("metarPane");
     if (!metar) { pane.hidden = true; return; }
@@ -898,9 +1099,11 @@ if (typeof window !== "undefined") (function app() {
     $("mpStation").textContent = m.icaoId;
     $("mpName").textContent = `${m.name ? m.name + " · " : ""}${m.dist.toFixed(1)} nm away`;
     $("mpCat").innerHTML = m.fltCat ? `<span class="cat ${esc(m.fltCat)}">${esc(m.fltCat)}</span>` : "";
+    // Temperature in both Celsius and Fahrenheit.
     const f = c => `${Math.round(c)}°C / ${Math.round(c * 9 / 5 + 32)}°F`;
     const rows = [];
     if (m.obsTime) {
+      // obsTime is in seconds since 1970 (Unix time).
       const mins = Math.round((Date.now() / 1000 - m.obsTime) / 60);
       rows.push(["Observed", `${new Date(m.obsTime * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} (${mins} min ago)`]);
     }
@@ -915,10 +1118,13 @@ if (typeof window !== "undefined") (function app() {
     rows.push(["Clouds", layers.length ? layers.map(c => `${esc(names[c.cover] || c.cover)}${c.base != null ? ` ${c.base.toLocaleString("en-US")} ft` : ""}`).join("<br>") : "None reported"]);
     if (m.temp != null) rows.push(["Temperature", f(m.temp)]);
     if (m.dewp != null) rows.push(["Dew point", f(m.dewp)]);
+    // aviationweather.gov gives the altimeter setting in hPa; US pilots use inHg.
     if (m.altim != null) rows.push(["Altimeter", `${(m.altim * 0.02953).toFixed(2)} inHg (${Math.round(m.altim)} hPa)`]);
+    // Cloud rows already contain <br> and escaped text; everything else is escaped here.
     $("mpFields").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === "Clouds" ? v : esc(v)}</dd>`).join("");
     $("mpRaw").textContent = m.rawOb || "";
   }
+  /** The one-line weather summary under the radar (also refreshes the weather pane). */
   function renderMetarLine(st) {
     const el = $("metarLine");
     renderMetarPane();
@@ -930,6 +1136,8 @@ if (typeof window !== "undefined") (function app() {
     el.textContent = `${metar.icaoId} ${t}: ${sky}${wind} · clouds shown below ${(settings.cloudMaxFt || 8000).toLocaleString("en-US")} ft`;
     el.title = metar.rawOb || "";
   }
+  /** Start (or stop) the cloud animation on its own canvas. It only animates while
+   *  watching and when the system doesn't ask for reduced motion; otherwise one still frame. */
   function startClouds() {
     cancelAnimationFrame(cloudFrame);
     const c = $("clouds"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
@@ -941,12 +1149,14 @@ if (typeof window !== "undefined") (function app() {
     const dir = (from + 180) * Math.PI / 180, speed = 6 + kt * 1.2;   // canvas px per second (stylised)
     const vx = Math.sin(dir) * speed, vy = -Math.cos(dir) * speed, span = W + 400;
     const paint = now => {
+      // dt = seconds since the last frame, capped so a long pause doesn't make clouds jump.
       const dt = cloudLast ? Math.min(0.1, (now - cloudLast) / 1000) : 0; cloudLast = now;
       g.clearRect(0, 0, W, W);
       g.save(); g.beginPath(); g.arc(C, C, R, 0, 2 * Math.PI); g.clip();
       if (cloudLevel === "ovc") { g.fillStyle = "rgba(205, 214, 228, 0.22)"; g.fillRect(0, 0, W, W); }
       g.globalAlpha = cloudLevel === "ovc" ? 0.25 : cloudLevel === "bkn" ? 0.4 : 0.5;
       for (const cl of clouds) {
+        // Move each cloud and wrap it around the edges, so the sky never runs out of clouds.
         cl.x = ((cl.x + vx * dt + 200) % span + span) % span - 200;
         cl.y = ((cl.y + vy * dt + 200) % span + span) % span - 200;
         const sz = 240 * cl.s;
@@ -981,6 +1191,7 @@ if (typeof window !== "undefined") (function app() {
       // planes "painted" by the beam glow briefly, fading over HIT_MS
       const HIT_MS = 900;
       for (const pt of planeXY) {
+        // How long ago (ms) the beam passed this plane, from the angle between them.
         const phi = Math.atan2(pt.y - C, pt.x - C);
         const behind = ((ang - phi) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
         const since = (behind / (2 * Math.PI)) * SWEEP_MS;
@@ -1000,8 +1211,14 @@ if (typeof window !== "undefined") (function app() {
     sweepFrame = requestAnimationFrame(frame);
   }
 
+  /** Draw the radar canvas from scratch, back to front: map, weather, range rings and
+   *  compass, overhead zone, you, navaids, airports, trails, then planes with labels.
+   *  C is the centre in canvas pixels and R the radius of the outer ring (= viewNm).
+   *  Anything at distance d and bearing b is drawn at radius d / viewNm * R, angle b,
+   *  with north up. Colours come from the CSS variables in index.html. */
   function draw() {
     const c = $("radar"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
+    // Read colours from the stylesheet so the canvas matches the page's theme.
     const css = getComputedStyle(document.documentElement);
     const col = n => css.getPropertyValue(n).trim();
     g.clearRect(0, 0, W, W);
@@ -1029,7 +1246,7 @@ if (typeof window !== "undefined") (function app() {
       const a = (d - 90) * Math.PI / 180;
       g.beginPath(); g.moveTo(C + (R - 10) * Math.cos(a), C + (R - 10) * Math.sin(a)); g.lineTo(C + R * Math.cos(a), C + R * Math.sin(a)); g.stroke();
     }
-    // overhead zone
+    // overhead zone: shaded, dashed circle of the alert radius, and a dot for you at the centre
     const zr = Math.min(1, settings.radiusNm / settings.viewNm) * R;
     g.fillStyle = "rgba(245,184,75,0.10)"; g.strokeStyle = col("--warn");
     g.beginPath(); g.arc(C, C, zr, 0, 2 * Math.PI); g.fill(); g.setLineDash([8, 8]); g.stroke(); g.setLineDash([]);
@@ -1040,6 +1257,7 @@ if (typeof window !== "undefined") (function app() {
       const rr = (n.dist / settings.viewNm) * R, ang = (n.brg - 90) * Math.PI / 180;
       const x = C + rr * Math.cos(ang), y = C + rr * Math.sin(ang);
       g.strokeStyle = NAV; g.fillStyle = NAV; g.lineWidth = 3;
+      // Helper: outline a hexagon of radius r around the navaid.
       const hex = r => { g.beginPath(); for (let i = 0; i < 6; i++) { const t = Math.PI / 3 * i; g.lineTo(x + r * Math.cos(t), y + r * Math.sin(t)); } g.closePath(); g.stroke(); };
       if (n.type === "N" || n.type === "ND") {            // NDB: dot inside dotted ring
         g.beginPath(); g.arc(x, y, 4, 0, 2 * Math.PI); g.fill();
@@ -1062,7 +1280,9 @@ if (typeof window !== "undefined") (function app() {
       g.textAlign = "right"; g.textBaseline = "middle"; g.font = "bold 22px -apple-system, sans-serif";
       g.fillText(n.id, x - 22, y); g.textBaseline = "alphabetic";
     }
+    // airports (within radar range): red diamonds sized by airport size (1 small - 3 large)
     // airports (within radar range)
+    // The wider 1.5x search feeds the "Nearest airports" line, which can list ones just off the radar.
     const near = settings.lat != null ? nearbyAirports(airports, settings.lat, settings.lon, settings.viewNm * 1.5) : [];
     for (const a of near) {
       if (a.dist > settings.viewNm) continue;
@@ -1091,6 +1311,7 @@ if (typeof window !== "undefined") (function app() {
           const rr = (d / settings.viewNm) * R, a = (bearingDeg(settings.lat, settings.lon, pt.lat, pt.lon) - 90) * Math.PI / 180;
           return { x: C + rr * Math.cos(a), y: C + rr * Math.sin(a), d };
         };
+        // Walk the trail from newest to oldest, measuring how far the line has gone on screen.
         let prev = toXY(newest), travelled = 0;
         for (const pt of trailDots(list, now, keep, 100)) {
           const p2 = toXY(pt);
@@ -1098,6 +1319,7 @@ if (typeof window !== "undefined") (function app() {
           if (travelled < DOT_GAP) continue;
           travelled -= DOT_GAP;
           if (p2.d > settings.viewNm) continue;
+          // Older dots are fainter.
           g.globalAlpha = 0.25 + 0.6 * (1 - (now - pt.t) / keep);
           g.beginPath(); g.arc(p2.x, p2.y, 3.5, 0, 2 * Math.PI); g.fill();
         }
@@ -1111,9 +1333,11 @@ if (typeof window !== "undefined") (function app() {
       const rr = (p.dist / settings.viewNm) * R, a = (p.brg - 90) * Math.PI / 180;
       const x = C + rr * Math.cos(a), y = C + rr * Math.sin(a);
       const color = p.overhead ? col("--warn") : col("--text");
+      // Remember where each plane was drawn, for tap-to-select and the sweep glow.
       planeXY.push({ hex: p.ac.hex, x, y });
       if (settings.approach !== false && !p.overhead) {   // dashed line to predicted closest approach
         const ap = approachOf(p.ac, settings.lat, settings.lon);
+          // Shown a bit earlier than the alert (3x the warning time) so you can see it coming.
         if (ap && ap.d <= settings.radiusNm && ap.t <= (settings.approachSec || 60) * 3) {
           const dd = distanceNm(settings.lat, settings.lon, ap.lat, ap.lon), ab = (bearingDeg(settings.lat, settings.lon, ap.lat, ap.lon) - 90) * Math.PI / 180;
           const r2 = Math.min(dd / settings.viewNm, 1) * R;
@@ -1124,6 +1348,7 @@ if (typeof window !== "undefined") (function app() {
       if (p.ac.hex && p.ac.hex === selectedHex) {   // selected target ring
         g.strokeStyle = "#ffffff"; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 30, 0, 2 * Math.PI); g.stroke(); g.lineWidth = 2;
       }
+      // Plane arrow, rotated to its track (direction of travel); 0 = pointing north.
       g.save(); g.translate(x, y); g.rotate(((p.ac.track ?? p.ac.true_heading ?? 0) * Math.PI) / 180);
       g.fillStyle = color; g.beginPath();
       g.moveTo(0, -18); g.lineTo(12, 14); g.lineTo(0, 7); g.lineTo(-12, 14); g.closePath(); g.fill(); g.restore();
@@ -1138,6 +1363,7 @@ if (typeof window !== "undefined") (function app() {
     }
   }
 
+  // First paint with whatever is saved, then locate and start watching (see launch()).
   renderLog(); draw();
   if (settings.lat != null) setStatus("Ready");
   launch();
