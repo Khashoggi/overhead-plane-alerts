@@ -26,15 +26,19 @@ import android.widget.FrameLayout
 /** Hosts the bundled Overhead web app in a WebView, with native data fetching, location and alerts. */
 class MainActivity : Activity() {
     private companion object {
+        // Request codes that tell onRequestPermissionsResult which prompt was answered.
         const val REQ_LOCATION = 1
         const val REQ_NOTIFY = 2
+        // The web app's dark navy background (ARGB), shown while the page loads.
         const val NIGHT = 0xFF0B1220.toInt()
     }
 
     private lateinit var web: WebView
     private lateinit var server: AppServer
     private lateinit var alerts: Alerts
+    // A WebView geolocation prompt waiting for the Android location permission answer.
     private var pendingGeo: Pair<String, GeolocationPermissions.Callback>? = null
+    // Ids of page location requests waiting for the location permission answer.
     private val pendingLocate = mutableListOf<Int>()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -49,9 +53,13 @@ class MainActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true          // keeps settings and the alert log between launches
             settings.setGeolocationEnabled(true)
+            // Lets the page play its alert sound without a tap first.
             settings.mediaPlaybackRequiresUserGesture = false
+            // The page has no reason to read device files.
             settings.allowFileAccess = false
+            // Exposes Bridge's @JavascriptInterface methods to the page as window.OverheadAndroid.
             addJavascriptInterface(Bridge(), "OverheadAndroid")
+            // Client: serves our files and API, and sends outside links to the browser. Chrome: location prompts.
             webViewClient = Client()
             webChromeClient = Chrome()
         }
@@ -73,6 +81,7 @@ class MainActivity : Activity() {
             }
         }
         setContentView(root)
+        // The trailing slash serves index.html (see AppServer.file).
         web.loadUrl("${AppServer.BASE}/")
     }
 
@@ -84,17 +93,22 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    // Back goes back within the page's history first, then leaves the app.
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (web.canGoBack()) web.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
+    // The user answered a permission prompt we showed.
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         when (requestCode) {
             REQ_LOCATION -> {
+                // Either fine (GPS) or coarse (approximate) location is enough.
                 val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+                // Answer the WebView's own geolocation prompt, if one was waiting.
                 pendingGeo?.let { (origin, callback) -> callback.invoke(origin, granted, false) }
                 pendingGeo = null
+                // Then serve, or fail, every location request that queued up while we asked.
                 val ids = pendingLocate.toList()
                 pendingLocate.clear()
                 ids.forEach { if (granted) locate(it) else locationFailed(it, "Location access was not allowed.") }
@@ -106,6 +120,7 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Tell the page the current notification permission ("default", "granted" or "denied"). */
     private fun sendPermission() {
         val value = alerts.permission()
         web.evaluateJavascript("window.__ovPerm && window.__ovPerm('$value')", null)
@@ -114,6 +129,7 @@ class MainActivity : Activity() {
     /** One location fix for the page: a recent saved fix if there is one, otherwise the first new one. */
     @SuppressLint("MissingPermission")
     private fun locate(id: Int) {
+        // No permission yet: queue the request, and ask only once even if several pile up.
         if (!hasLocation()) {
             pendingLocate.add(id)
             if (pendingLocate.size == 1) {
@@ -124,15 +140,19 @@ class MainActivity : Activity() {
             }
             return
         }
+        // Try every location source that is switched on; "fused" is Google Play's combined provider.
         val lm = getSystemService(LocationManager::class.java)
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, "fused")
             .filter { it in lm.allProviders && runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
         if (providers.isEmpty()) {
             return locationFailed(id, "Location is turned off on this phone. Turn it on in Settings, or type your latitude and longitude.")
         }
+        // A fix from the last 2 minutes is good enough and answers instantly.
         val known = providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
         if (known != null && System.currentTimeMillis() - known.time < 2 * 60_000) return locationFound(id, known)
 
+        // Otherwise listen for a fresh fix from every provider and take the first one that
+        // arrives, or give up after 20 s. `done` makes sure the page is answered exactly once.
         var done = false
         val handler = Handler(Looper.getMainLooper())
         lateinit var listener: LocationListener
@@ -156,19 +176,24 @@ class MainActivity : Activity() {
         handler.postDelayed({ finish(known) }, 20_000)   // fall back to an older fix rather than nothing
     }
 
+    /** Send a position back to the page's geolocation shim. */
     private fun locationFound(id: Int, loc: Location) {
         web.evaluateJavascript("window.__ovLocation($id, true, ${loc.latitude}, ${loc.longitude}, ${loc.accuracy})", null)
     }
 
+    /** Send an error back to the page. The text goes in a single-quoted JS string, so strip
+     *  backslashes and swap straight quotes for curly ones to keep the script valid. */
     private fun locationFailed(id: Int, message: String) {
         val text = message.replace("\\", "").replace("'", "’")
         web.evaluateJavascript("window.__ovLocation($id, false, '$text')", null)
     }
 
+    /** True if the user has allowed either precise or approximate location. */
     private fun hasLocation() =
         checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    /** Open a link in another app (usually the browser); silently ignore if nothing can open it. */
     fun openExternally(uri: Uri) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -179,9 +204,12 @@ class MainActivity : Activity() {
     /** Called from the page's Notification shim (see AppServer.SHIM). Runs on a background thread. */
     private inner class Bridge {
         @JavascriptInterface
+        // The page reads Notification.permission synchronously, so this answers directly.
         fun permission(): String = alerts.permission()
 
         @JavascriptInterface
+        // Shows Android's notification prompt (Android 13+); the answer arrives in
+        // onRequestPermissionsResult and is sent to the page through sendPermission().
         fun requestPermission() {
             runOnUiThread {
                 if (Build.VERSION.SDK_INT >= 33 && alerts.permission() != "granted") {
@@ -193,16 +221,19 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        // The page wants a location; WebView APIs must be used on the UI thread.
         fun locate(id: Int) {
             runOnUiThread { this@MainActivity.locate(id) }
         }
 
         @JavascriptInterface
+        // Show a plane alert (see Alerts.show).
         fun notify(title: String, body: String, url: String) {
             alerts.show(title, body, url)
         }
     }
 
+    /** Routes requests: our own host is answered by AppServer; anything else leaves the app. */
     private inner class Client : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = server.handle(request)
 
@@ -214,6 +245,7 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Handles the WebView's geolocation permission prompts. */
     private inner class Chrome : WebChromeClient() {
         // The page's "Where are you?" prompt and "Use my current location" button ask here.
         override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
@@ -228,6 +260,7 @@ class MainActivity : Activity() {
             }
         }
 
+        // The page cancelled its request before we got an answer.
         override fun onGeolocationPermissionsHidePrompt() {
             pendingGeo = null
         }

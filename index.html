@@ -1,9 +1,15 @@
 <!DOCTYPE html>
+<!--
+  Overhead web app: this one page is the whole user interface. All behaviour lives in
+  app.js; this file is the layout (HTML) and the look (CSS). The same file is used by
+  the website and bundled inside the iPhone/Mac and Android apps.
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Overhead</title>
+<!-- Home Screen install on iPhone (full-screen, dark status bar) and on Android/desktop (manifest). -->
 <meta name="theme-color" content="#0b1220">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,6 +18,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
+  /* Colour palette. app.js also reads these to draw the radar canvas in matching colours. */
   :root {
     --bg: #0b1220; --panel: #121b2e; --line: #22304d; --text: #e6ecf7;
     --muted: #8a99b8; --accent: #4fd1a5; --warn: #f5b84b; --alert: #ff6b6b;
@@ -21,14 +28,17 @@
     font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  /* Weather (METAR) pane in the side column */
   #metarPane dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 0; font-size: 14px; }
   #metarPane dt { color: var(--muted); }
   #metarPane dd { margin: 0; font-variant-numeric: tabular-nums; }
   #metarPane .raw { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--bg);
     border-radius: 8px; padding: 8px; margin-top: 10px; word-break: break-word; }
+  /* Flight category badge, standard aviation colours: VFR green, MVFR blue, IFR red, LIFR magenta */
   .cat { font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 6px; margin-left: 6px; }
   .cat.VFR { background: #2f9e44; color: #fff; } .cat.MVFR { background: #1c7ed6; color: #fff; }
   .cat.IFR { background: #e03131; color: #fff; } .cat.LIFR { background: #ae3ec9; color: #fff; }
+  /* Photo pane: aircraft photo, the red NOT ACTUAL AIRCRAFT banner for stand-in photos, and credits */
   #photoPane .ph { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 10px; background: var(--bg); display: block; }
   #photoPane .phwrap { position: relative; display: block; }
   #photoPane .notactual { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: rgba(180, 20, 20, 0.88);
@@ -40,12 +50,14 @@
   #photoPane .credit { font-size: 12px; color: var(--muted); margin-top: 4px; }
   #photoPane .credit a { color: var(--muted); }
   #photoPane .noimg { aspect-ratio: 3 / 2; border-radius: 10px; background: var(--bg); display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 10px; }
+  /* Wide screens (1000 px+): two columns, with the photo and weather panes in a sticky side column */
   @media (min-width: 1000px) {
     main { max-width: 1180px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 0 16px; align-items: start; }
     main > header { grid-column: 1 / -1; }
     main > .card { grid-column: 1; }
     main > .side { grid-column: 2; grid-row: 2 / span 4; position: sticky; top: 16px; }
   }
+  /* Header, status dot (green = live, red = error) and cards */
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   h1 { font-size: 22px; margin: 0; letter-spacing: .2px; }
   .status { font-size: 13px; color: var(--muted); text-align: right; max-width: 70%; }
@@ -53,9 +65,12 @@
   .dot.live { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
   .dot.err { background: var(--alert); }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  /* The radar is three stacked canvases: map/planes at the bottom, clouds, then the sweep on top.
+     The overlays ignore taps so they reach the radar underneath. */
   .radarWrap { position: relative; max-width: 520px; margin: 0 auto; }
   #radar { width: 100%; aspect-ratio: 1; display: block; touch-action: manipulation; }
   #sweep, #clouds { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  /* Buttons and form fields */
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   button { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; background: var(--line); color: var(--text); cursor: pointer; }
   button.primary { background: var(--accent); color: #062018; font-weight: 600; }
@@ -63,6 +78,7 @@
   label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
   input, select { width: 100%; font: inherit; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  /* Nearby aircraft list rows (orange when overhead, highlighted when selected) */
   .plane { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 10px 0; border-top: 1px solid var(--line); }
   .plane:first-child { border-top: 0; }
   .plane .cs { font-weight: 700; font-size: 16px; }
@@ -75,6 +91,7 @@
   #radar { cursor: pointer; }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--warn); color: #241600; margin-left: 6px; font-weight: 700; }
   .muted { color: var(--muted); font-size: 13px; }
+  /* Range sliders, styled the same in WebKit/Blink and Firefox */
   .slider { -webkit-appearance: none; appearance: none; padding: 0; height: 28px; background: transparent; border: 0; accent-color: var(--accent); }
   .slider::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--line); }
   .slider::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); margin-top: -8px; border: 0; }
@@ -83,11 +100,13 @@
   @media (max-width: 600px) { .grid2:has(.slider) { grid-template-columns: 1fr; } }
   .slider { width: 100%; }
   .sv { color: var(--text); font-weight: 700; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  /* "Where are you?" first-run location dialog */
   dialog#locDialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px;
     padding: 20px; width: min(440px, calc(100vw - 32px)); }
   dialog#locDialog::backdrop { background: rgba(0, 0, 0, 0.6); }
   .chk { display: flex; align-items: center; gap: 6px; color: var(--text); margin: 4px 0; font-size: 14px; }
   .chk input { width: auto; }
+  /* Log & stats: hour-of-day bar chart and top-types bars */
   .hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 70px; align-items: end; margin-top: 10px;
            border-bottom: 1px solid var(--line); }
   .hours .hb { height: 100%; display: flex; align-items: end; cursor: default; }
@@ -108,13 +127,16 @@
 </head>
 <body>
 <main>
+  <!-- Title and live status line (text and dot colour set by setStatus() in app.js) -->
   <header>
     <h1>✈ Overhead</h1>
     <div class="status"><span id="dot" class="dot"></span><span id="statusText">Not started</span></div>
   </header>
 
+  <!-- Radar card: the radar, weather/map credits, nearest airports, and the Start/Stop button -->
   <div class="card">
     <div class="radarWrap">
+      <!-- Drawn at 1040 px and scaled down by CSS, so it stays sharp on high-resolution screens -->
       <canvas id="radar" width="1040" height="1040" aria-label="Radar view of nearby aircraft"></canvas>
       <canvas id="clouds" width="1040" height="1040" aria-hidden="true"></canvas>
       <canvas id="sweep" width="1040" height="1040" aria-hidden="true"></canvas>
@@ -126,12 +148,14 @@
     <div class="row" style="justify-content:center;margin-top:10px">
       <button id="startBtn" class="primary">Start watching</button>
     </div>
+    <!-- Shown only in Safari on iPhone when the app isn't opened from the Home Screen -->
     <div id="iosHint" class="hint" hidden>
       On iPhone: tap Share → <b>Add to Home Screen</b>, open Overhead from your home screen, then tap Enable alerts in Settings.
       iOS only lets web apps check for planes while they're open; for alerts with the app closed, use the ntfy option below.
     </div>
   </div>
 
+  <!-- Side column: photo of the selected/overhead plane, and the nearest airport's weather -->
   <aside class="side">
   <div id="photoPane" class="card">
     <div class="row" style="justify-content:space-between"><b id="paneTitle">Overhead now</b><button id="paneClear" hidden style="padding:4px 10px;font-size:13px">Show overhead</button></div>
@@ -145,6 +169,7 @@
   </div>
   </aside>
 
+  <!-- List of nearby planes, filled in by renderList() -->
   <div class="card">
     <div class="row" style="justify-content:space-between">
       <b>Nearby aircraft</b><span id="count" class="muted"></span>
@@ -152,6 +177,7 @@
     <div id="list"><div class="muted" style="padding-top:8px">Start watching to see planes near you.</div></div>
   </div>
 
+  <!-- Settings (collapsed by default). Field ids match the keys read in readForm(). -->
   <div class="card">
     <details id="settingsBox">
       <summary>Settings</summary>
@@ -163,6 +189,7 @@
       </div>
       <div class="row" style="margin-top:8px"><button id="locBtn">Use my current location</button></div>
       <label class="chk" style="margin-top:10px"><input id="autoLocate" type="checkbox"> Update my location every time the app opens</label>
+      <!-- Sliders: the <output> beside each label shows the current value -->
       <div class="grid2">
         <div><label for="radius">Overhead radius <output class="sv" for="radius" id="radiusVal"></output></label><input id="radius" class="slider" type="range" min="0.5" max="10" step="0.5"></div>
         <div><label for="maxAlt">Ignore planes above <output class="sv" for="maxAlt" id="maxAltVal"></output></label><input id="maxAlt" class="slider" type="range" min="0" max="45000" step="500"></div>
@@ -187,6 +214,7 @@
       <div class="grid2">
         <div><label for="cloudMaxFt">Only show cloud layers below (ft)</label><input id="cloudMaxFt" type="number" step="500" min="500" max="30000"></div>
       </div>
+      <!-- Extra alerts for interesting aircraft, anywhere within radar range -->
       <label>Special alerts (anywhere on the radar, not just overhead)</label>
       <div class="row" style="gap:14px">
         <label class="chk"><input id="alertEmergency" type="checkbox"> Emergency squawks (7500/7600/7700)</label>
@@ -195,6 +223,7 @@
       </div>
       <label for="watchlist">Watchlist: tail numbers, callsigns or hex codes (comma separated)</label>
       <input id="watchlist" placeholder="N12345, UAL1, A1B2C3" autocapitalize="characters" autocorrect="off">
+      <!-- Where flight data comes from. Browsers block most feeds directly (CORS), hence the relay. -->
       <label for="source">Data source</label>
       <select id="source">
         <option value="auto">Automatic (relay if set, then first feed that works)</option>
@@ -211,6 +240,7 @@
         <label for="localUrl">Receiver aircraft.json URL</label>
         <input id="localUrl" placeholder="http://raspberrypi.local/tar1090/data/aircraft.json">
       </div>
+      <!-- Optional push to phones through ntfy.sh -->
       <label for="ntfy">ntfy topic for phone push (optional)</label>
       <input id="ntfy" placeholder="e.g. overhead-8f3k2a (pick something hard to guess)" autocapitalize="off" autocorrect="off">
       <div class="hint">Install the free ntfy app and subscribe to the same topic. The web app sends to it on each alert; for alerts while this page is closed, run <code>plane_notifier.py</code> on an always-on computer with the same topic.</div>
@@ -218,6 +248,7 @@
     </details>
   </div>
 
+  <!-- Alert history and statistics, filled in by renderLog() -->
   <div class="card">
     <div class="row" style="justify-content:space-between">
       <b>Log &amp; stats</b>
@@ -233,6 +264,7 @@
   </div>
 </main>
 
+<!-- First-run location prompt, opened by askForLocation() when no location is known -->
 <dialog id="locDialog" aria-labelledby="locTitle">
   <h2 id="locTitle" style="margin:0 0 6px;font-size:20px">Where are you?</h2>
   <p class="muted" style="margin:0 0 14px">Overhead needs your location to know which planes are flying over you.</p>

@@ -1,3 +1,5 @@
+# Builds the Android APK on every push that could affect it (web app or android/ changes),
+# publishes it as a release from main, and smoke-tests it on an emulator on other branches.
 name: Android app
 on:
   push:
@@ -17,6 +19,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      # Release build, signed with the committed sideload key (see android/app/build.gradle.kts).
       - name: Build APK
         run: cd android && ./gradlew --no-daemon assembleRelease
       - name: Name the APK
@@ -30,6 +33,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Replace the previous release so the download link always points at the newest APK.
           gh release delete android-latest --yes --cleanup-tag || true
           gh release create android-latest Overhead.apk --target "$GITHUB_SHA" --prerelease \
             --title "Overhead for Android (latest build)" \
@@ -48,6 +52,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # Hardware acceleration for the emulator on GitHub's Linux runners.
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

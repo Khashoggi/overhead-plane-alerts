@@ -1,3 +1,5 @@
+# Builds the iPhone/iPad and Mac apps unsigned on a macOS runner, to prove they compile,
+# and uploads the Mac app as a zip. Signing and installing is done in Xcode on your own Mac.
 name: Apple apps
 on:
   push:
@@ -9,10 +11,12 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      # project.yml describes the project; XcodeGen turns it into Overhead.xcodeproj.
       - name: Generate Xcode project
         run: brew install xcodegen && cd apple && xcodegen generate
       - name: Build iOS app (simulator, unsigned)
         run: |
+          # Keep only the end of the (very long) build log, but still fail if xcodebuild failed.
           cd apple
           xcodebuild -project Overhead.xcodeproj -scheme OverheadiOS -configuration Release \
             -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 25

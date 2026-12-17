@@ -1,9 +1,13 @@
 // Evaluates checks inside the running app's WebView over the DevTools protocol (Node 22 has WebSocket built in).
+// Find the app's page among the WebView's debuggable targets.
 const pages = await (await fetch("http://127.0.0.1:9222/json")).json();
 const page = pages.find(p => p.type === "page" && p.url.includes("appassets"));
 if (!page) throw new Error("app page not found: " + JSON.stringify(pages));
+// Connect to that page's DevTools WebSocket.
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
+// Run a JavaScript expression inside the app and resolve with its value. Each
+// call gets a random id so its reply can be matched among other messages.
 const evaluate = expression => new Promise(resolve => {
   const id = Math.floor(Math.random() * 1e9);
   ws.addEventListener("message", function on(e) {
@@ -12,6 +16,9 @@ const evaluate = expression => new Promise(resolve => {
   });
   ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
 });
+// Inside the app: check the native bridge is present, that the built-in /api/aircraft
+// and /api/metar routes answer, and that native geolocation works. Returned as a
+// JSON string because DevTools can only return plain values.
 const checks = await evaluate(`(async () => {
   const out = { native: !!window.__ovNative, relay: window.__ovRelay, permission: Notification.permission,
                 secure: window.isSecureContext, locDialogOpen: !!document.getElementById("locDialog")?.open };
@@ -26,7 +33,9 @@ const checks = await evaluate(`(async () => {
   out.status = document.getElementById("status")?.textContent;
   return JSON.stringify(out);
 })()`);
+// "::notice" makes GitHub Actions show the results as an annotation on the run.
 console.log(`::notice title=Android smoke test::${typeof checks === "string" ? checks : JSON.stringify(checks)}`);
 ws.close();
+// Fail the job if the native bridge is missing or either data route failed.
 const r = typeof checks === "string" ? JSON.parse(checks) : {};
 if (!r.native || r.aircraftStatus !== 200 || r.metarStatus !== 200) process.exit(1);
