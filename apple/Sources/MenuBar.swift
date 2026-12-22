@@ -99,6 +99,7 @@ struct MenuBarLabel: View {
 struct MenuBarPanel: View {
     @ObservedObject private var model = MenuBarModel.shared
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -146,6 +147,7 @@ struct MenuBarPanel: View {
             }
             HStack {
                 Button("Open Overhead") {
+                    dismiss()   // the panel would otherwise stay open over the window
                     NSApp.setActivationPolicy(.regular)
                     openWindow(id: MacAppDelegate.windowID)
                     NSApp.activate(ignoringOtherApps: true)

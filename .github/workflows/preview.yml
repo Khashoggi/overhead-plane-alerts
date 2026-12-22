@@ -33,9 +33,11 @@ jobs:
           sleep 8; screencapture -x /tmp/d.png || true
           lsappinfo info -only ApplicationType Overhead >> /tmp/o 2>&1 || true
           pgrep -l Overhead >> /tmp/o || echo "NOT RUNNING" >> /tmp/o
+          for i in 1 2; do osascript -e 'tell application "System Events" to tell process "Overhead" to get name of windows' >> /tmp/o 2>&1; osascript -e 'tell application "System Events" to tell process "Overhead" to click menu bar item 1 of menu bar 2' >/dev/null 2>&1; sleep 2; done || true
+          osascript -e 'tell application "System Events" to tell process "Overhead" to get name of windows' >> /tmp/o 2>&1 || true
           osascript -e 'tell application "System Events" to tell process "Overhead" to click menu item "Show in Menu Bar" of menu 1 of menu bar item "Overhead" of menu bar 1' >> /tmp/o 2>&1 || true
           sleep 2; osascript -e 'tell application "System Events" to tell process "Overhead" to count menu bars' >> /tmp/o 2>&1 || true
-          osascript -e 'tell application "System Events" to tell process "Overhead" to click (first button of window 1 whose subrole is "AXCloseButton")' >> /tmp/o 2>&1 || true
+          osascript -e 'tell application "System Events" to tell process "Overhead" to click (first button of window "Overhead" whose subrole is "AXCloseButton")' >> /tmp/o 2>&1 || true
           sleep 3; pgrep -l Overhead >> /tmp/o || echo "QUIT" >> /tmp/o
           echo "::notice title=maclog::$(tr '\n' '|' < /tmp/o)"
           sips -c 620 760 --cropOffset 0 260 /tmp/c.png --out /tmp/crop.png >/dev/null; sips -g pixelWidth -g pixelHeight /tmp/c.png
