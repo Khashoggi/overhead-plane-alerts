@@ -1,0 +1,54 @@
+name: Preview (temporary)
+on: { push: { branches: ["claude/project-thread-i7gzaw"] } }
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Widget render
+        if: always()
+        run: |
+          swiftc -parse-as-library -version || true
+          swiftc apple/Shared/Glance.swift apple/Widget/PlaneWidgetContent.swift preview/main.swift -o /tmp/w 2>&1 | tee /tmp/e || true
+          if [ -x /tmp/w ]; then /tmp/w; bash preview/emit.sh widget widget.jpg; else echo "::error title=widget::$(grep error: /tmp/e | head -5 | tr '\n' ' ')"; fi
+      - name: Mac app
+        if: always()
+        run: |
+          brew install xcodegen >/dev/null; cd apple; xcodegen generate
+          xcodebuild -project Overhead.xcodeproj -scheme OverheadMac -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > /tmp/b 2>&1 || { echo "::error title=macbuild::$(grep -E 'error:' /tmp/b | sort -u | head -8 | tr '\n' ' ')"; exit 1; }
+          echo "::notice title=macwarn::$(grep -E 'warning:' /tmp/b | sort -u | head -8 | tr '\n' ' ')"
+          A=build/Build/Products/Release/Overhead.app
+          sed -i '' 's/lat: null, lon: null/lat: 51.47, lon: -0.4543/; s/autoLocate: true,/autoLocate: false,/; s/radiusNm: 2, maxAltFt/radiusNm: 6, maxAltFt/' $A/Contents/Resources/app.js
+          codesign --force --deep -s - $A
+          open $A; sleep 30
+          screencapture -x /tmp/a.png || true
+          osascript -e 'tell application "System Events" to tell process "Overhead" to get {name of windows, position of menu bar items of menu bar 2}' > /tmp/o 2>&1 || true
+          osascript -e 'tell application "System Events" to tell process "Overhead" to click (first button of window 1 whose subrole is "AXCloseButton")' >> /tmp/o 2>&1 || true
+          lbl() { osascript -e 'tell application "System Events" to tell process "Overhead" to get {description, title} of menu bar item 1 of menu bar 2' 2>&1; }
+          for i in 1 2 3 4 5 6 7 8; do sleep 15; echo "$(date +%T) $(lbl)" >> /tmp/o; done
+          lsappinfo info -only ApplicationType Overhead >> /tmp/o 2>&1 || true
+          osascript -e 'tell application "System Events" to tell process "Overhead" to click menu bar item 1 of menu bar 2' >> /tmp/o 2>&1 || true
+          sleep 3; screencapture -x /tmp/c.png || true
+          osascript -e 'tell application "System Events" to tell process "Overhead" to click button "Open Overhead" of window 1' >> /tmp/o 2>&1 || true
+          sleep 8; screencapture -x /tmp/d.png || true
+          lsappinfo info -only ApplicationType Overhead >> /tmp/o 2>&1 || true
+          pgrep -l Overhead >> /tmp/o || echo "NOT RUNNING" >> /tmp/o
+          echo "::notice title=maclog::$(tr '\n' '|' < /tmp/o)"
+          for f in a c d; do sips -s format jpeg -s formatOptions 45 -Z 1300 /tmp/$f.png --out /tmp/$f.jpg >/dev/null; bash ../preview/emit.sh mac_$f /tmp/$f.jpg; done
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew install xcodegen >/dev/null; cd apple; xcodegen generate
+          xcodebuild -project Overhead.xcodeproj -scheme OverheadiOS -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGN_IDENTITY=- build > /tmp/b 2>&1 || { echo "::error title=iosbuild::$(grep -E 'error:' /tmp/b | sort -u | head -8 | tr '\n' ' ')"; exit 1; }
+          echo "::notice title=ioswarn::$(grep -E 'warning:' /tmp/b | sort -u | head -8 | tr '\n' ' ')"
+          A=$(ls -d build/Build/Products/Release-iphonesimulator/Overhead.app)
+          sed -i '' 's/lat: null, lon: null/lat: 51.47, lon: -0.4543/; s/autoLocate: true,/autoLocate: false,/; s/radiusNm: 2, maxAltFt/radiusNm: 6, maxAltFt/' $A/app.js
+          D=$(xcrun simctl list devices available | grep -m1 'iPhone 16 (' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot $D; xcrun simctl bootstatus $D -b >/dev/null
+          xcrun simctl install $D $A
+          ID=com.example.overhead.ios
+          xcrun simctl launch $D $ID; sleep 40
+          G=$(xcrun simctl get_app_container $D $ID groups)
+          echo "::notice title=iosgroup::$G | $(cat "$(echo "$G" | awk '{print $2}')/glance.json" | head -c 900) | $(xcrun simctl spawn $D pluginkit -m -p com.apple.widgetkit-extension 2>&1 | grep -i overhead)"
