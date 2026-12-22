@@ -25,6 +25,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".PreviewActivity" android:exported="true" />
         <!-- Home Screen widget: last plane overhead and today's count -->
         <receiver android:name=".PlaneWidget" android:exported="false" android:label="@string/widget_title">
             <intent-filter>
