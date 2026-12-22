@@ -28,6 +28,9 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         config.websiteDataStore = .default()          // keeps settings and the alert log between launches
         #if os(iOS)
         config.allowsInlineMediaPlayback = true
+        #else
+        // Keep watching while the window is closed and only the menu bar item is showing.
+        if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
         #endif
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
@@ -73,6 +76,7 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
           var perm = "\(permission)", waiters = [];
           window.__ovNative = true;
           window.__ovRelay = "\(AppSchemeHandler.base)";   // flight data, photos and METAR are fetched natively
+          window.__ovGlance = function (json) { post({ type: "glance", json: json }); };   // for the widget and menu bar
           // native location (the bundled page isn't a "secure origin" for the browser geolocation API)
           var geoSeq = 0, geoCalls = {};
           window.__ovLocation = function (id, ok, a, b, c) {
@@ -102,7 +106,8 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
 
     // MARK: WKScriptMessageHandler
     /// Messages from the page's shim: "notify" shows an alert, "location" fetches a
-    /// position and calls back into the page, "requestPermission" asks for notification permission.
+    /// position and calls back into the page, "requestPermission" asks for notification permission,
+    /// "glance" carries the nearest planes and today's count for the widget (iPhone) or menu bar (Mac).
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let m = message.body as? [String: Any], let type = m["type"] as? String else { return }
         switch type {
@@ -129,6 +134,13 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
             NotificationBridge.shared.requestPermission { [weak self] value in
                 self?.webView?.evaluateJavaScript("window.__ovPerm && window.__ovPerm('\(value)')")
             }
+        case "glance":
+            guard let json = m["json"] as? String, let glance = Glance(json: json) else { return }
+            #if os(iOS)
+            WidgetBridge.update(glance)
+            #else
+            MenuBarModel.shared.glance = glance
+            #endif
         default: break
         }
     }
@@ -197,17 +209,25 @@ struct WebView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.load(url, token: reloadToken) }
 }
 #else
-/// The same wrapper for the Mac (AppKit's NSView instead of UIKit's UIView).
+/// The same wrapper for the Mac (AppKit's NSView instead of UIKit's UIView). The web view itself
+/// belongs to MacWebHost, so it keeps watching after this view's window is closed.
 struct WebView: NSViewRepresentable {
     let url: URL
     let reloadToken: Int
     @Binding var loadError: String?
-    func makeCoordinator() -> WebCoordinator { WebCoordinator(loadError: $loadError) }
-    func makeNSView(context: Context) -> WKWebView {
-        let view = context.coordinator.makeWebView()
-        context.coordinator.load(url, token: reloadToken)
-        return view
+    func makeCoordinator() -> WebCoordinator {
+        let coordinator = MacWebHost.shared.coordinator
+        coordinator.loadError = $loadError
+        return coordinator
     }
-    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.load(url, token: reloadToken) }
+    func makeNSView(context: Context) -> NSView {
+        // A reopened window starts counting reloads from zero again; that isn't a request to reload.
+        if context.coordinator.loadedURL != nil { context.coordinator.reloadToken = reloadToken }
+        let container = WebContainer()
+        container.show(MacWebHost.shared.webView)
+        context.coordinator.load(url, token: reloadToken)
+        return container
+    }
+    func updateNSView(_ view: NSView, context: Context) { context.coordinator.load(url, token: reloadToken) }
 }
 #endif

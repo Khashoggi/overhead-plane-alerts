@@ -265,13 +265,35 @@ function logStats(entries) {
   return { total: entries.length, hours, topTypes: [...types].sort((a, b) => b[1] - a[1]).slice(0, 5) };
 }
 
+/** What the iPhone and Android widgets and the Mac menu bar show: the nearest planes in
+ *  the air (nearest first), the last plane that flew overhead, and how many did today.
+ *  `history` is the alert log, newest first. `state` is "live", "paused" or "error". */
+function glanceOf(planes, history, viewNm, state, now) {
+  const over = history.filter(h => (h.kind || "overhead") === "overhead");
+  const midnight = new Date(now).setHours(0, 0, 0, 0), last = over[0];
+  return {
+    state, t: now,
+    today: over.filter(h => h.t >= midnight).length,
+    last: last ? {
+      t: last.t, name: last.cs || last.r || (last.hex || "?").toUpperCase(),
+      kind: TYPE_NAMES[last.type] || last.type || "Unknown type",
+      alt: typeof last.alt === "number" ? `${Math.round(last.alt).toLocaleString("en-US")} ft` : "",
+    } : null,
+    near: state !== "live" ? [] : planes.filter(p => p.alt !== "ground" && p.dist <= viewNm).slice(0, 5).map(p => {
+      const d = describe(p);
+      return { name: d.callsign, kind: TYPE_NAMES[p.ac.t] || p.ac.t || "Unknown type", alt: d.alt, dist: p.dist,
+               dir: compass(p.brg), overhead: p.overhead, link: d.link };
+    }),
+  };
+}
+
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 /** Nearest 8-point compass direction for a bearing, e.g. 100 -> "E". */
 const compass = deg => COMPASS[Math.round(deg / 45) % 8];
 
 // Under Node (tests) export the pure functions; in the browser `module` doesn't exist.
 if (typeof module !== "undefined") {
-  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots, specialKind, logStats, approachOf, nearestMetar, cloudState };
+  module.exports = { distanceNm, bearingDeg, classify, describe, dueAlerts, fromOpenSky, nearbyAirports, nearbyNavaids, setTypeNames, typeLabel, trailDots, specialKind, logStats, approachOf, nearestMetar, cloudState, glanceOf };
 }
 
 /* ---------- browser app ---------- */
@@ -600,8 +622,21 @@ if (typeof window !== "undefined") (function app() {
   function schedule() {
     clearTimeout(timer);
     if (!running) return;
-    timer = setTimeout(async () => { await poll(); schedule(); },
-      activeSource === "opensky" ? OPENSKY_POLL_MS : settings.trails ? TRAIL_POLL_MS : POLL_MS);
+    timer = setTimeout(async () => { await poll(); schedule(); }, pollEvery());
+  }
+  /** Milliseconds between polls. Nobody sees the trails while the page is hidden, so the
+   *  faster trail rate only applies when it's visible. */
+  const pollEvery = () => activeSource === "opensky" ? OPENSKY_POLL_MS :
+    settings.trails && !document.hidden ? TRAIL_POLL_MS : POLL_MS;
+  let lastPoll = 0;   // when the latest poll started
+  // The Mac app calls this every few seconds, because macOS can hold back a page's own
+  // timers while its window is closed and only the menu bar item is showing.
+  window.__ovTick = () => {
+    if (running && Date.now() - lastPoll > Math.max(POLL_MS, pollEvery())) poll().then(schedule);
+  };
+  /** Hand the latest planes and counts to the native app's widget or menu bar, if there is one. */
+  function publishGlance(state) {
+    if (window.__ovGlance) window.__ovGlance(JSON.stringify(glanceOf(planes, history, settings.viewNm, state, Date.now())));
   }
 
   /** One update cycle: fetch planes, fire any alerts that are due (overhead, special and
@@ -610,6 +645,7 @@ if (typeof window !== "undefined") (function app() {
     if (settings.lat == null || settings.lon == null) {
       setStatus("Set your location to start", "err"); askForLocation(); return;
     }
+    lastPoll = Date.now();
     try {
       planes = classify(await fetchAircraft(), settings);
       recordTrails();
@@ -671,7 +707,9 @@ if (typeof window !== "undefined") (function app() {
       const n = planes.filter(p => p.overhead).length;
       setStatus(`Live via ${activeSource} · ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`, "live");
       $("count").textContent = `${planes.length} within ${settings.viewNm} nm${n ? ` · ${n} overhead` : ""}`;
+      publishGlance(running ? "live" : "paused");
     } catch (e) {
+      publishGlance("error");
       setStatus("Can't reach flight data: " + e.message, "err");
     }
     renderList(); renderLog(); draw(); renderPhoto();
@@ -693,7 +731,7 @@ if (typeof window !== "undefined") (function app() {
   /** Stop polling and animations and let the screen sleep again. */
   function stopWatching() {
     running = false; clearTimeout(timer); startSweep(); startClouds();
-    $("startBtn").textContent = "Start watching"; setStatus("Paused");
+    $("startBtn").textContent = "Start watching"; setStatus("Paused"); publishGlance("paused");
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   }
   $("startBtn").onclick = () => (running ? stopWatching() : startWatching());

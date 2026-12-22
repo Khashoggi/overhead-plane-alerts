@@ -1,4 +1,10 @@
 <resources>
     <string name="app_name">Overhead</string>
     <string name="channel_name">Plane alerts</string>
+    <string name="widget_title">Last overhead</string>
+    <string name="widget_today">today</string>
+    <string name="widget_as_of">as of %1$s</string>
+    <string name="widget_none">No planes yet</string>
+    <string name="widget_start">Open Overhead to start</string>
+    <string name="widget_description">The last plane that flew over you, and how many have today.</string>
 </resources>

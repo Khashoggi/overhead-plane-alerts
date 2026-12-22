@@ -9,12 +9,27 @@ links opening in your browser, and keeps the iPhone screen awake.
 Settings, the alert log and your location are stored inside the app (separately from the
 browser version).
 
+## Home Screen widget (iPhone and iPad)
+Hold the Home Screen, tap Edit > Add Widget, and pick Overhead (small or medium). It shows the
+last plane that flew over you and today's count. iOS suspends the app soon after you leave it, so
+the widget is as fresh as the last time Overhead was open, and says so ("As of 3:42 PM"). If the
+app hasn't run today the count is a dash.
+
+The app and widget share data through an App Group named after the app's identifier. Set
+`OVERHEAD_IOS_ID` in `project.yml` and the widget's identifier and the group follow.
+
+## Menu bar (Mac)
+The nearest plane shows in the menu bar; click it for the closest five and today's count. Close
+the window and Overhead keeps watching and alerting from the menu bar, with no Dock icon. Turn
+it off with Overhead > Show in Menu Bar; the app then quits when its window is closed.
+
 ## Build and install (needs a Mac with Xcode 15 or later)
 1. `brew install xcodegen`
 2. `cd apple && xcodegen generate && open Overhead.xcodeproj`
-3. In Xcode, select each target (OverheadiOS, OverheadMac) → Signing & Capabilities →
-   choose your Team (a free Apple ID works for your own devices) and change the bundle
-   identifiers from `com.example.overhead.*` to something unique to you.
+   First set `OVERHEAD_IOS_ID` in `project.yml` to an identifier unique to you.
+3. In Xcode, select each target (OverheadiOS, OverheadWidget, OverheadMac) → Signing &
+   Capabilities → choose your Team (a free Apple ID works for your own devices). Change the
+   Mac app's bundle identifier from `com.example.overhead.mac` too.
 4. iPhone: plug it in (or pair it over Wi-Fi), pick it as the run destination, press Run.
    Turn on Developer Mode on the phone when asked. With a free Apple ID the app must be
    re-installed every 7 days; a paid developer account ($99/yr) removes that limit and

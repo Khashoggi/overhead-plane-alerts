@@ -40,6 +40,7 @@ class AppServer(private val assets: AssetManager) {
   var A = window.OverheadAndroid; if (!A) return;
   window.__ovNative = true;
   window.__ovRelay = location.origin;   // flight data, photos and METAR are fetched natively
+  window.__ovGlance = function (json) { A.glance(json); };   // for the Home Screen widget
   // native location: Android's location services directly, which is more dependable than the WebView's own
   var geoSeq = 0, geoCalls = {};
   window.__ovLocation = function (id, ok, a, b, c) {

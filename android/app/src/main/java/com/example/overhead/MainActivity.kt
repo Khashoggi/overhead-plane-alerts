@@ -231,6 +231,12 @@ class MainActivity : Activity() {
         fun notify(title: String, body: String, url: String) {
             alerts.show(title, body, url)
         }
+
+        @JavascriptInterface
+        // The latest planes and today's count, for the Home Screen widget (see PlaneWidget).
+        fun glance(json: String) {
+            PlaneWidget.update(applicationContext, json)
+        }
     }
 
     /** Routes requests: our own host is answered by AppServer; anything else leaves the app. */
