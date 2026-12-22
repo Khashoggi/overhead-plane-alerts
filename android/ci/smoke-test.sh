@@ -22,9 +22,3 @@ adb forward tcp:9222 "localabstract:$SOCK"
 node android/ci/smoke.mjs
 # Save a screenshot as a build artifact for a visual check.
 adb exec-out screencap -p > screenshot.png
-adb shell am start -W -n $PKG/.PreviewActivity
-sleep 4
-adb exec-out screencap -p > w.png
-command -v convert >/dev/null || sudo apt-get install -y imagemagick >/dev/null
-bash preview/emit.sh android w.png 560
-echo "::notice title=awidget::$(adb shell dumpsys appwidget | grep -i overhead | head -5 | tr '\n' ' ')"
