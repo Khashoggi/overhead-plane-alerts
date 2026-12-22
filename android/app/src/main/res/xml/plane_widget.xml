@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home Screen widget: 2x2 cells to start with, resizable. Android redraws it every 30 minutes at most. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="130dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/widget_plane"
+    android:previewLayout="@layout/widget_plane"
+    android:description="@string/widget_description"
+    android:widgetCategory="home_screen" />

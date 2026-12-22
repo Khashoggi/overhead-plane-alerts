@@ -10,11 +10,14 @@ settings:
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.9"
+    # The iPhone app's identifier. The widget's identifier and the App Group they share follow from it.
+    OVERHEAD_IOS_ID: com.example.overhead.ios
     DEVELOPMENT_TEAM: ""                 # pick your team in Xcode > Signing & Capabilities
 targetTemplates:
   Overhead:
     sources:
       - Sources
+      - Shared
       - Resources
       # the web app is bundled inside the app (served natively as overhead://app/), so no hosting is needed
       - { path: ../index.html, group: Web, buildPhase: resources }
@@ -32,9 +35,15 @@ targets:
     type: application
     platform: iOS
     templates: [Overhead]
+    dependencies:
+      - target: OverheadWidget            # embedded in the app
+    entitlements:
+      path: OverheadiOS.entitlements
+      properties:
+        com.apple.security.application-groups: ["group.$(OVERHEAD_IOS_ID)"]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.overhead.ios
+        PRODUCT_BUNDLE_IDENTIFIER: $(OVERHEAD_IOS_ID)
         PRODUCT_NAME: Overhead
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -45,6 +54,29 @@ targets:
         INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+  OverheadWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widget
+      - Shared
+    info:
+      path: OverheadWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Overhead
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: OverheadWidget.entitlements
+      properties:
+        com.apple.security.application-groups: ["group.$(OVERHEAD_IOS_ID)"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(OVERHEAD_IOS_ID).widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
   OverheadMac:
     type: application
     platform: macOS

@@ -1,21 +1,43 @@
 import SwiftUI
 
-/// App entry point for both iPhone/iPad and Mac. It's a single window showing the web app.
+/// App entry point for both iPhone/iPad and Mac. It's a single window showing the web app,
+/// plus an item in the menu bar on the Mac.
 @main
 struct OverheadApp: App {
     // Hook up notifications before any window exists, so taps that launched the app are handled.
     init() { NotificationBridge.shared.setUp() }
 
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
+    @AppStorage(MacAppDelegate.menuBarKey) private var showInMenuBar = true
+    #else
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
+
     var body: some Scene {
         #if os(macOS)
         // Mac: a resizable window with a sensible minimum and a roomy default size.
-        WindowGroup {
+        // One window only, because every window would run its own watch and send its own alerts.
+        Window("Overhead", id: MacAppDelegate.windowID) {
             RootView().frame(minWidth: 420, minHeight: 600)
         }
         .defaultSize(width: 1240, height: 900)
+        .commands {
+            CommandGroup(after: .appSettings) { Toggle("Show in Menu Bar", isOn: $showInMenuBar) }
+        }
+        MenuBarExtra(isInserted: $showInMenuBar) {
+            MenuBarPanel()
+        } label: {
+            MenuBarLabel()
+        }
+        .menuBarExtraStyle(.window)
         #else
         WindowGroup {
             RootView()
+        }
+        .onChange(of: scenePhase) { phase in
+            // Leaving the app: the Home Screen is about to show, so bring the widget fully up to date.
+            if phase == .background { WidgetBridge.reload() }
         }
         #endif
     }
