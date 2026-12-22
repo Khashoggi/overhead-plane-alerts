@@ -36,6 +36,8 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var server: AppServer
     private lateinit var alerts: Alerts
+    private lateinit var motion: Motion
+    private lateinit var speech: Speech
     // A WebView geolocation prompt waiting for the Android location permission answer.
     private var pendingGeo: Pair<String, GeolocationPermissions.Callback>? = null
     // Ids of page location requests waiting for the location permission answer.
@@ -47,6 +49,8 @@ class MainActivity : Activity() {
         WebView.setWebContentsDebuggingEnabled(true)   // chrome://inspect works, like Safari's inspector on iOS
         server = AppServer(assets)
         alerts = Alerts(this)
+        motion = Motion(this)
+        speech = Speech(this)
 
         web = WebView(this).apply {
             setBackgroundColor(NIGHT)
@@ -89,6 +93,8 @@ class MainActivity : Activity() {
     // until Android reclaims the app.
 
     override fun onDestroy() {
+        motion.stop()
+        speech.close()
         web.destroy()
         super.onDestroy()
     }
@@ -230,6 +236,40 @@ class MainActivity : Activity() {
         // Show a plane alert (see Alerts.show).
         fun notify(title: String, body: String, url: String) {
             alerts.show(title, body, url)
+        }
+
+        @JavascriptInterface
+        // Read an alert aloud (see Speech).
+        fun speak(text: String) = speech.say(text)
+
+        @JavascriptInterface
+        // Open the share sheet for a file the page made (see ShareProvider).
+        fun share(name: String, mime: String, base64: String) {
+            val file = ShareProvider.save(this@MainActivity, name, base64) ?: return
+            val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, file)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // ClipData carries the read permission through the chooser to the app that's picked.
+            send.clipData = android.content.ClipData.newRawUri(name, file)
+            runOnUiThread { startActivity(Intent.createChooser(send, null)) }
+        }
+
+        @JavascriptInterface
+        // Asked once at page load, to show or hide the "Point me to it" button.
+        fun hasMotion(): Boolean = motion.available
+
+        @JavascriptInterface
+        // Send which way the phone points until motionStop (see Motion).
+        fun motionStart(lat: Double, lon: Double) {
+            runOnUiThread {
+                motion.start(lat, lon) { matrix, north ->
+                    web.evaluateJavascript("window.__ovMotion && window.__ovMotion([$matrix], $north)", null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun motionStop() {
+            runOnUiThread { motion.stop() }
         }
     }
 

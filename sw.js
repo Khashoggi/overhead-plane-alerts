@@ -1,8 +1,8 @@
 // Caches the app shell for offline launch and opens the flight link when an alert is tapped.
 // Bump this version whenever app files change so phones drop the old cache.
-const CACHE = "overhead-v32";
+const CACHE = "overhead-v33";
 // The files needed to open the app with no network ("app shell").
-const SHELL = ["./", "index.html", "app.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-180.png", "airports.json", "aircraft_types.json", "navaids.json"];
+const SHELL = ["./", "index.html", "app.js", "extras.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-180.png", "airports.json", "aircraft_types.json", "navaids.json", "airlines.json", "route_airports.json", "aircraft_facts.json"];
 // Install: download the app shell into the cache, and take over without waiting
 // for old tabs to close.
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });

@@ -55,7 +55,7 @@
     main { max-width: 1180px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 0 16px; align-items: start; }
     main > header { grid-column: 1 / -1; }
     main > .card { grid-column: 1; }
-    main > .side { grid-column: 2; grid-row: 2 / span 4; position: sticky; top: 16px; }
+    main > .side { grid-column: 2; grid-row: 2 / span 5; position: sticky; top: 16px; }
   }
   /* Header, status dot (green = live, red = error) and cards */
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -122,6 +122,68 @@
   .log { max-height: 220px; overflow: auto; }
   .log div { padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
   .log div.emergency b { color: var(--alert); }
+  /* Airline badge: its two-letter code on the airline's own colour */
+  .al { display: inline-block; min-width: 26px; text-align: center; font-size: 11px; font-weight: 800; color: #fff; padding: 1px 5px; border-radius: 5px; margin-right: 6px; }
+  /* Details under the photo: route, see/hear lines, facts and the two charts */
+  #details > div { margin-top: 12px; }
+  .rt { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; margin-bottom: 4px; }
+  .rt b { display: block; font-size: 22px; } .rt span { font-size: 12px; color: var(--muted); }
+  .rt > div:last-child { text-align: right; }
+  .rtbar, .meter { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .rtbar i, .meter i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .see { display: flex; justify-content: space-between; gap: 10px; margin: 12px 0 4px; font-size: 14px; }
+  .meter { margin-bottom: 4px; }
+  #dFacts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 14px; }
+  #dFacts dt { color: var(--muted); } #dFacts dd { margin: 0; }
+  .lc { margin: 12px 0 0; touch-action: pan-y; }
+  .lc figcaption, .lcx { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+  .lc figcaption b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .lcp { position: relative; } .lcp svg { display: block; width: 100%; overflow: visible; }
+  .lcp .hi, .lcp .lo { position: absolute; left: 0; font-size: 10px; color: var(--muted); background: var(--panel); padding-right: 4px; line-height: 1; }
+  .lcp .hi { top: 3px; } .lcp .lo { bottom: 1px; }
+  .lcx { font-size: 11px; }
+  .lc polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .lc .gl { stroke: var(--line); stroke-width: 1; } .lc .ch { stroke: var(--muted); stroke-width: 1; }
+  .lc circle { fill: var(--accent); stroke: var(--panel); stroke-width: 2; } .lc [hidden] { display: none; }
+  /* Replay controls under the radar */
+  #replayBar { margin-top: 10px; } #replayBar .row { justify-content: center; margin-top: 4px; }
+  #replayBar select, #placeSel { width: auto; padding: 6px 8px; }
+  /* Logbook: totals, badges and the lists of what you've collected */
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; text-align: center; }
+  .tiles b { display: block; font-size: 22px; } .tiles span { font-size: 12px; color: var(--muted); }
+  .badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 8px; margin: 10px 0; }
+  .bdg { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px; }
+  .bdg i { font-style: normal; font-size: 22px; display: block; filter: grayscale(1); opacity: .45; }
+  .bdg b { display: block; color: var(--muted); } .bdg span { font-size: 12px; color: var(--muted); }
+  .bdg.won { border-color: var(--accent); } .bdg.won i { filter: none; opacity: 1; } .bdg.won b { color: var(--text); }
+  #bookLists details { border-top: 1px solid var(--line); padding: 8px 0; }
+  .coll { max-height: 260px; overflow: auto; margin-top: 6px; }
+  .coll > div { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 3px 0; }
+  /* Saved places and rules in Settings */
+  .item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .item button { padding: 5px 10px; font-size: 13px; }
+  fieldset { border: 1px solid var(--line); border-radius: 12px; margin: 16px 0 0; padding: 4px 12px 12px; min-width: 0; }
+  legend { font-weight: 600; font-size: 14px; padding: 0 6px; }
+  /* Point to find: a full-screen arrow */
+  #finder, #wall { position: fixed; inset: 0; z-index: 50; background: var(--bg);
+    padding: calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom)); }
+  #finder[hidden], #wall[hidden] { display: none; }
+  #finder { display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; }
+  #finderArrow { width: min(60vw, 40vh); fill: var(--text); transition: fill .2s, opacity .2s; }
+  #finderMsg { font-size: 28px; font-weight: 800; min-height: 2.6em; }
+  #finder.on { background: #0d3b2e; } #finder.on #finderArrow { fill: var(--accent); }
+  /* Wall display: the radar as large as it fits, with a clock and the nearest plane beside or below it */
+  body.walled { overflow: hidden; }
+  #wall { display: flex; gap: 3vmin; align-items: center; justify-content: center; }
+  #wallRadar { width: min(100vh - 40px, 62vw); flex: none; } #wallRadar .radarWrap { max-width: none; }
+  #wallInfo { flex: 1; min-width: 0; font-size: 3vmin; }
+  #wallClock { font-size: 11vmin; font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; }
+  #wallCount { color: var(--muted); margin-bottom: 5vmin; }
+  .wl { color: var(--accent); font-weight: 700; } .wl.over { color: var(--warn); }
+  .wc { font-size: 9vmin; font-weight: 800; line-height: 1.1; } .wk { font-size: 3.6vmin; } .wr { font-size: 3.6vmin; color: var(--accent); }
+  .wn { font-size: 4.4vmin; margin-top: 2vmin; font-variant-numeric: tabular-nums; }
+  #wallClose { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; opacity: .5; z-index: 1; }
+  @media (max-aspect-ratio: 1/1) { #wall { flex-direction: column; } #wallRadar { width: min(100%, 62vh); } #wallInfo { flex: none; width: 100%; text-align: center; } #wallCount { margin-bottom: 2vmin; } }
   .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
 </style>
 </head>
@@ -135,6 +197,10 @@
 
   <!-- Radar card: the radar, weather/map credits, nearest airports, and the Start/Stop button -->
   <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <select id="placeSel" aria-label="Place to watch"></select>
+      <button id="wallBtn" style="padding:7px 12px;font-size:13px">Wall display</button>
+    </div>
     <div class="radarWrap">
       <!-- Drawn at 1040 px and scaled down by CSS, so it stays sharp on high-resolution screens -->
       <canvas id="radar" width="1040" height="1040" aria-label="Radar view of nearby aircraft"></canvas>
@@ -147,6 +213,17 @@
     <div id="airportsLine" class="muted" style="text-align:center;margin-top:6px"></div>
     <div class="row" style="justify-content:center;margin-top:10px">
       <button id="startBtn" class="primary">Start watching</button>
+      <button id="replayBtn">Replay</button>
+    </div>
+    <!-- Replay of the last hour or day, recorded on this device while watching -->
+    <div id="replayBar" hidden>
+      <div id="replayTime" style="text-align:center;font-weight:700;color:var(--warn)"></div>
+      <input id="replaySeek" class="slider" type="range" aria-label="Replay position">
+      <div class="row">
+        <button id="replayPlay">Play</button>
+        <select id="replaySpan" aria-label="How far back"><option value="1">Last hour</option><option value="24">Last 24 hours</option></select>
+        <select id="replaySpeed" aria-label="Speed"><option value="10">10× speed</option><option value="60" selected>60× speed</option><option value="300">300× speed</option></select>
+      </div>
     </div>
     <!-- Shown only in Safari on iPhone when the app isn't opened from the Home Screen -->
     <div id="iosHint" class="hint" hidden>
@@ -160,6 +237,16 @@
   <div id="photoPane" class="card">
     <div class="row" style="justify-content:space-between"><b id="paneTitle">Overhead now</b><button id="paneClear" hidden style="padding:4px 10px;font-size:13px">Show overhead</button></div>
     <div id="photoBody" style="margin-top:10px"><div class="noimg">No aircraft overhead right now.</div></div>
+    <!-- More about the plane above, filled in by renderDetails() -->
+    <div id="details" hidden>
+      <div id="dAirline"></div>
+      <div id="dRoute"></div>
+      <div id="dSky"></div>
+      <div class="row"><button id="findBtn" hidden>Point me to it</button><button id="shareBtn">Share card</button></div>
+      <div id="detailNote" class="muted" style="margin-top:6px" role="status"></div>
+      <div id="dProfile"></div>
+      <div id="dFactsBox"><dl id="dFacts"></dl></div>
+    </div>
   </div>
   <div id="metarPane" class="card" hidden>
     <div class="row" style="justify-content:space-between"><b>Weather at <span id="mpStation"></span></b><span id="mpCat"></span></div>
@@ -188,6 +275,13 @@
         <div><label for="lon">Longitude</label><input id="lon" inputmode="decimal" placeholder="-118.2437"></div>
       </div>
       <div class="row" style="margin-top:8px"><button id="locBtn">Use my current location</button></div>
+      <fieldset>
+        <legend>Places</legend>
+        <div id="placeList"></div>
+        <label for="placeName">Save the latitude and longitude above as</label>
+        <div class="row"><input id="placeName" placeholder="Home, Work, Cabin…" maxlength="30" style="flex:1;width:auto"><button id="placeAdd">Save place</button></div>
+        <div id="placeNote" class="muted" role="status"></div>
+      </fieldset>
       <label class="chk" style="margin-top:10px"><input id="autoLocate" type="checkbox"> Update my location every time the app opens</label>
       <!-- Sliders: the <output> beside each label shows the current value -->
       <div class="grid2">
@@ -223,6 +317,35 @@
       </div>
       <label for="watchlist">Watchlist: tail numbers, callsigns or hex codes (comma separated)</label>
       <input id="watchlist" placeholder="N12345, UAL1, A1B2C3" autocapitalize="characters" autocorrect="off">
+      <div class="row" style="gap:14px">
+        <label class="chk"><input id="rareAlerts" type="checkbox"> Rare planes (a type you've never seen, or not for 30 days)</label>
+        <label class="chk"><input id="transits" type="checkbox"> Planes crossing the Sun or Moon</label>
+      </div>
+      <fieldset>
+        <legend>Your own alert rules</legend>
+        <div class="hint" style="margin-top:0">You're alerted when a plane on the radar matches everything you fill in. For example, type A388 for only A380s, or below 3,000 ft for anything low.</div>
+        <div id="ruleList" style="margin-top:8px"></div>
+        <div class="grid2">
+          <div><label for="ruleName">Name (optional)</label><input id="ruleName" maxlength="40" placeholder="Superjumbos"></div>
+          <div><label for="ruleKind">Kind</label><select id="ruleKind"><option value="">Any</option><option value="military">Military</option><option value="heli">Helicopters</option></select></div>
+          <div><label for="ruleTypes">Type codes</label><input id="ruleTypes" placeholder="A388, B74" autocapitalize="characters" autocorrect="off"></div>
+          <div><label for="ruleAirlines">Airline codes</label><input id="ruleAirlines" placeholder="UAL, BAW" autocapitalize="characters" autocorrect="off"></div>
+          <div><label for="ruleBelow">Below (ft)</label><input id="ruleBelow" type="number" min="0" step="500" placeholder="3000"></div>
+          <div><label for="ruleAbove">Above (ft)</label><input id="ruleAbove" type="number" min="0" step="500"></div>
+          <div><label for="ruleWithin">Within (nm)</label><input id="ruleWithin" type="number" min="0" step="0.5"></div>
+        </div>
+        <div class="row" style="margin-top:10px"><button id="ruleAdd">Add rule</button><span id="ruleNote" class="muted" role="status"></span></div>
+        <label class="chk" style="margin-top:10px"><input id="onlyRules" type="checkbox"> Only alert me for my rules, my watchlist and emergencies</label>
+      </fieldset>
+      <fieldset>
+        <legend>Quiet hours and speech</legend>
+        <label class="chk"><input id="quiet" type="checkbox"> Quiet hours (only emergencies get through)</label>
+        <div class="grid2">
+          <div><label for="quietFrom">From</label><input id="quietFrom" type="time"></div>
+          <div><label for="quietTo">Until</label><input id="quietTo" type="time"></div>
+        </div>
+        <label class="chk" style="margin-top:10px"><input id="speak" type="checkbox"> Speak alerts aloud</label>
+      </fieldset>
       <!-- Where flight data comes from. Browsers block most feeds directly (CORS), hence the relay. -->
       <label for="source">Data source</label>
       <select id="source">
@@ -248,14 +371,28 @@
     </details>
   </div>
 
+  <!-- Spotter's logbook, filled in by renderBook() -->
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><b>Spotter's logbook</b><span id="badgeCount" class="muted"></span></div>
+    <div id="bookTiles" class="tiles"></div>
+    <div id="bookLists">
+      <details><summary>Badges</summary><div id="badges" class="badges"></div></details>
+      <details><summary>Aircraft types</summary><div id="bookTypes" class="coll"></div></details>
+      <details><summary>Airlines</summary><div id="bookAirlines" class="coll"></div></details>
+      <details><summary>Airports</summary><div id="bookAirports" class="coll"></div></details>
+    </div>
+  </div>
+
   <!-- Alert history and statistics, filled in by renderLog() -->
   <div class="card">
     <div class="row" style="justify-content:space-between">
       <b>Log &amp; stats</b>
       <select id="logRange" style="width:auto;padding:5px 8px">
         <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">Last 7 days</option>
+        <option value="month">Last 30 days</option><option value="year">Last 12 months</option><option value="all">Everything</option>
       </select>
     </div>
+    <div class="row" style="margin-top:8px"><button id="csvBtn" style="padding:6px 12px;font-size:13px">Export CSV</button><span id="logNote" class="muted" role="status"></span></div>
     <div id="logSummary" class="muted" style="margin-top:6px"></div>
     <div id="hourBars" class="hours" role="img" aria-label="Planes overhead by hour of day"></div>
     <div id="hourAxis" class="hoursAxis"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>11 PM</span></div>
@@ -279,6 +416,22 @@
   <p id="locMsg" class="muted" style="margin:10px 0 0" role="status"></p>
 </dialog>
 
+<!-- Point to find: a full-screen arrow that follows the phone's compass (openFinder in app.js) -->
+<div id="finder" role="dialog" aria-label="Point to find" hidden>
+  <div id="finderMsg" role="status"></div>
+  <svg id="finderArrow" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 4 88 60H64v36H36V60H12z"/></svg>
+  <div><div id="finderInfo"></div><div class="hint">Compasses can be 10° off or more, especially near metal.</div>
+    <button id="finderClose" class="primary" style="margin-top:14px">Done</button></div>
+</div>
+
+<!-- Wall display (openWall in app.js moves the radar in here) -->
+<div id="wall" hidden>
+  <button id="wallClose" aria-label="Close wall display">✕</button>
+  <div id="wallRadar"></div>
+  <div id="wallInfo"><div id="wallClock"></div><div id="wallCount"></div><div id="wallPlane"></div></div>
+</div>
+
+<script src="extras.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

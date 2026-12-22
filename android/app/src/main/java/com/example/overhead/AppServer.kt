@@ -64,6 +64,13 @@ class AppServer(private val assets: AssetManager) {
     return new Promise(function (resolve) { waiters.push(resolve); A.requestPermission(); });
   };
   window.Notification = OverheadNotification;
+  // speech, sharing and the compass (app.js uses these instead of the browser's versions)
+  window.__ovSpeak = function (text) { A.speak(String(text)); };
+  window.__ovShare = function (name, mime, base64) { A.share(String(name), String(mime), String(base64)); };
+  if (A.hasMotion()) {
+    window.__ovMotionStart = function (lat, lon) { A.motionStart(lat, lon); };
+    window.__ovMotionStop = function () { A.motionStop(); };
+  }
 })();
 """
     }

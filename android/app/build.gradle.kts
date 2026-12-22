@@ -6,7 +6,7 @@ plugins {
 // The web app at the repository root is bundled into the APK and served from inside the app,
 // so nothing needs hosting (no GitHub Pages or Vercel).
 val webFiles = listOf(
-    "index.html", "app.js", "airports.json", "navaids.json", "aircraft_types.json",
+    "index.html", "app.js", "extras.js", "airlines.json", "route_airports.json", "aircraft_facts.json", "airports.json", "navaids.json", "aircraft_types.json",
     "manifest.webmanifest", "icon.svg", "icon-180.png", "icon-192.png", "icon-512.png",
 )
 val webAssetsDir = layout.buildDirectory.dir("generated/webAssets")
