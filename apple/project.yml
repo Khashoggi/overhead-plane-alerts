@@ -19,6 +19,10 @@ targetTemplates:
       # the web app is bundled inside the app (served natively as overhead://app/), so no hosting is needed
       - { path: ../index.html, group: Web, buildPhase: resources }
       - { path: ../app.js, group: Web, buildPhase: resources }
+      - { path: ../extras.js, group: Web, buildPhase: resources }
+      - { path: ../airlines.json, group: Web, buildPhase: resources }
+      - { path: ../route_airports.json, group: Web, buildPhase: resources }
+      - { path: ../aircraft_facts.json, group: Web, buildPhase: resources }
       - { path: ../airports.json, group: Web, buildPhase: resources }
       - { path: ../navaids.json, group: Web, buildPhase: resources }
       - { path: ../aircraft_types.json, group: Web, buildPhase: resources }

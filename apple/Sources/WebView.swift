@@ -67,7 +67,12 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     /// - keeps the notification permission in `perm`, updated from native code via `__ovPerm(value)`
     /// Every call into native code is `post({type: ...})`, handled in userContentController below.
     static func shim(permission: String) -> String {
-        """
+        #if os(iOS)
+        let hasMotion = MotionBridge.available
+        #else
+        let hasMotion = false
+        #endif
+        return """
         (function () {
           var post = function (m) { window.webkit.messageHandlers.overhead.postMessage(m); };
           var perm = "\(permission)", waiters = [];
@@ -96,6 +101,13 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
             return new Promise(function (resolve) { waiters.push(resolve); post({ type: "requestPermission" }); });
           };
           window.Notification = OverheadNotification;
+          // speech, sharing and the compass (app.js uses these instead of the browser's versions)
+          window.__ovSpeak = function (text) { post({ type: "speak", text: String(text) }); };
+          window.__ovShare = function (name, mime, base64) { post({ type: "share", name: name, data: base64 }); };
+          if (\(hasMotion)) {
+            window.__ovMotionStart = function () { post({ type: "motionStart" }); };
+            window.__ovMotionStop = function () { post({ type: "motionStop" }); };
+          }
         })();
         """
     }
@@ -125,6 +137,20 @@ final class WebCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
                 }
                 self?.webView?.evaluateJavaScript(js)
             }
+        case "speak":
+            SpeechBridge.shared.speak(m["text"] as? String ?? "")
+        case "share":
+            if let webView { ShareBridge.share(name: m["name"] as? String ?? "overhead", base64: m["data"] as? String ?? "", from: webView) }
+        #if os(iOS)
+        case "motionStart":
+            MotionBridge.shared.start { [weak self] r in
+                // Core Motion already corrects to true north when it knows the location, so add nothing.
+                let list = r.map { String(format: "%.5f", $0) }.joined(separator: ",")
+                self?.webView?.evaluateJavaScript("window.__ovMotion && window.__ovMotion([\(list)], 0)")
+            }
+        case "motionStop":
+            MotionBridge.shared.stop()
+        #endif
         case "requestPermission":
             NotificationBridge.shared.requestPermission { [weak self] value in
                 self?.webView?.evaluateJavaScript("window.__ovPerm && window.__ovPerm('\(value)')")

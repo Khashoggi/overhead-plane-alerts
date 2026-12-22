@@ -30,6 +30,12 @@ const checks = await evaluate(`(async () => {
   out.location = await new Promise(r => navigator.geolocation.getCurrentPosition(
     p => r([p.coords.latitude.toFixed(3), p.coords.longitude.toFixed(3)].join(",")),
     e => r("error " + e.code + " " + e.message), { enableHighAccuracy: true, timeout: 25000 }));
+  // New bridge pieces and bundled data; the emulator has motion sensors, so readings should arrive.
+  Object.assign(out, { speak: typeof window.__ovSpeak, share: typeof window.__ovShare, airlines: Object.keys(await (await fetch("/airlines.json")).json()).length });
+  if (window.__ovMotionStart) {
+    out.motion = await new Promise(r => { window.__ovMotion = (m, north) => r([m.length, north]); window.__ovMotionStart(51.47, -0.4543); setTimeout(r, 5000, "no reading"); });
+    window.__ovMotionStop(); window.__ovMotion = null;
+  }
   out.status = document.getElementById("status")?.textContent;
   return JSON.stringify(out);
 })()`);
@@ -38,4 +44,4 @@ console.log(`::notice title=Android smoke test::${typeof checks === "string" ? c
 ws.close();
 // Fail the job if the native bridge is missing or either data route failed.
 const r = typeof checks === "string" ? JSON.parse(checks) : {};
-if (!r.native || r.aircraftStatus !== 200 || r.metarStatus !== 200) process.exit(1);
+if (!r.native || r.aircraftStatus !== 200 || r.metarStatus !== 200 || r.speak !== "function" || r.share !== "function" || !r.airlines) process.exit(1);

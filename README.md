@@ -86,8 +86,8 @@ of tail numbers, callsigns or hex codes. Each can be switched off in Settings.
 Emergency alerts go to ntfy at top priority.
 
 ## Log & stats
-Every alert is logged on the device for 31 days. The Log & stats card shows today,
-yesterday or the last 7 days: how many planes passed overhead, the busiest hour,
+Every alert is logged on the device and kept for good. The Log & stats card shows today,
+yesterday, the last 7 or 30 days, the last 12 months or everything, and exports any of them as CSV: how many planes passed overhead, the busiest hour,
 an hour-by-hour bar chart (hover a bar for its count), and the most common types.
 
 ## Approach alerts
@@ -119,3 +119,36 @@ more, and OVC a see-through overcast sheet. Only layers based below a set height
 8,000 ft) count. All clouds are transparent so everything underneath stays visible. A Weather pane (under the photo, or below it on a phone) shows the station, flight
 category (VFR/MVFR/IFR/LIFR), observation time, wind, visibility, weather, cloud layers,
 temperature, dew point, altimeter, and the raw METAR text.
+
+## Know the plane
+Under the photo, the pane shows more about the selected (or overhead) plane:
+- **Airline and route**, worked out from the callsign. It's the usual route for that flight number, and it's left
+  out when the plane is nowhere near it. Routes come from the public-domain (CC0)
+  [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data), downloaded from GitHub one
+  airline at a time and kept for two weeks. Only the airline code is sent, never your location. Airlines get a colored
+  badge with their two-letter code, because real logos are trademarks with no free license for apps.
+- **Facts**: seats, engines, wingspan, length, top speed, and age when the feed includes the year built.
+- **Charts** of altitude and speed for as long as the plane has been in range.
+- **Can I see it?** A score from distance, size, haze, clouds below the plane, height above the horizon and daylight.
+- **Sound**: how long it takes to reach you, and a rough loudness estimate.
+- **Point me to it** (phones): hold the phone up and follow the arrow to the plane.
+- **Share card**: a picture with the plane's details. It uses a photo only when one is under a free license, otherwise
+  a drawing, and it leaves out your location.
+
+## Logbook, replay and wall display
+- The **Spotter's logbook** collects the types, airlines and airports of planes within 10 nm, with badges.
+- **Replay** plays back the last hour or day on the radar. It records on the device, only while Overhead is watching.
+- **Wall display** fills the screen with the radar, a clock and the nearest plane. Add `?wall` to the address to open it directly.
+- **Places**: save spots such as home and work in Settings, and switch between them above the radar.
+
+## More alert options
+- **Rare planes**: the first time a type shows up, or the first in 30 days. Starts after three days and 50 planes.
+- **Sun and Moon**: a warning when a plane may cross either one, up to three minutes ahead. Skipped under a cloudy sky.
+- **Your own rules**, such as only A380s or anything below 3,000 ft, and a switch to mute everything else.
+- **Quiet hours**, which only emergencies get through, and **spoken alerts**.
+
+## Development
+The calculations are in `extras.js` and `app.js`; run the tests with `node --test tests/*.test.js`.
+`tools/build_data.py` rebuilds `airlines.json`, `route_airports.json` and `aircraft_facts.json`. Its sources are the
+standing data above, the FAA Aircraft Characteristics Database, and `tools/type_extras.csv` (approximate seats and top
+speeds, typed in by hand).

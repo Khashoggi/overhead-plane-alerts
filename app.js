@@ -25,6 +25,12 @@
 //   relayUrl     optional relay server that fetches feeds for the browser (CORS)
 //   ntfy         optional ntfy.sh topic for phone push alerts
 //   autoLocate   refresh your location every time the app opens
+//   places       saved places [{ id, name, lat, lon }]; place = id of the one in use, or null for "where I am"
+//   rules        custom alert rules (see matchRule in extras.js); onlyRules mutes ordinary alerts
+//   quiet*       no alerts between quietFrom and quietTo, except emergencies
+//   speak        say alerts aloud
+//   rareAlerts   alert for a type you've never seen, or haven't for a month
+//   transits     alert when a plane may cross the Sun or Moon
 const DEFAULTS = {
   lat: null, lon: null,
   radiusNm: 2, maxAltFt: 20000, viewNm: 10, cooldownMin: 30, trails: true, trailSec: 15,
@@ -32,6 +38,8 @@ const DEFAULTS = {
   sweep: !(typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches),
   alertEmergency: true, alertMilitary: true, alertHeli: true, watchlist: "",
   source: "auto", localUrl: "", relayUrl: "", ntfy: "", autoLocate: true,
+  places: [], place: null, rules: [], onlyRules: false, quiet: false, quietFrom: "22:00", quietTo: "07:00",
+  speak: false, rareAlerts: true, transits: true,
 };
 // Public feeds in the order "Automatic" tries them. The first that answers is remembered.
 const SOURCES = {
@@ -279,6 +287,8 @@ if (typeof module !== "undefined") {
 // Everything below only runs in a browser. It's wrapped in one function so its
 // variables don't leak into the page's global scope.
 if (typeof window !== "undefined") (function app() {
+  // The calculations behind the plane details, look-up tools, logbook and rules (extras.js).
+  const X = OverheadExtras;
   // Shorthand for document.getElementById.
   const $ = id => document.getElementById(id);
   // Persistent state lives in localStorage:
@@ -320,6 +330,11 @@ if (typeof window !== "undefined") (function app() {
   let navaids = [];
   fetch("navaids.json").then(r => r.json()).then(n => { navaids = n; draw(); }).catch(() => {});
   fetch("airports.json").then(r => r.json()).then(a => { airports = a; draw(); }).catch(() => {});
+  // Airline names, the airports used by route files, and size/seats/speed by type (see tools/build_data.py).
+  let airlines = {}, routeAirports = {}, facts = {};
+  fetch("airlines.json").then(r => r.json()).then(a => { airlines = a; renderList(); }).catch(() => {});
+  fetch("route_airports.json").then(r => r.json()).then(a => { routeAirports = a; }).catch(() => {});
+  fetch("aircraft_facts.json").then(r => r.json()).then(f => { facts = f; }).catch(() => {});
   // timer = polling timer; wakeLock keeps the screen on; swReg = service worker registration.
   let timer = null, wakeLock = null, swReg = null;
 
@@ -356,12 +371,15 @@ if (typeof window !== "undefined") (function app() {
     $("autoLocate").checked = settings.autoLocate !== false; $("trails").checked = settings.trails !== false; $("trailSec").value = settings.trailSec ?? DEFAULTS.trailSec;
     $("source").value = settings.source; $("localUrl").value = settings.localUrl; $("relayUrl").value = settings.relayUrl || "";
     $("ntfy").value = settings.ntfy; $("localBox").hidden = settings.source !== "local";
+    for (const id of ["quiet", "speak", "onlyRules", "rareAlerts", "transits"]) $(id).checked = !!settings[id];
+    $("quietFrom").value = settings.quietFrom; $("quietTo").value = settings.quietTo;
   }
   /** Read the settings form back into `settings` (with defaults and minimums) and save it. */
   function readForm() {
     // Parse a number field; fall back to the default if it's empty or invalid.
     const num = (id, d) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : d; };
     settings = {
+      ...settings,   // places and rules aren't form fields; they're edited by their own buttons
       lat: num("lat", null), lon: num("lon", null),
       radiusNm: num("radius", DEFAULTS.radiusNm), maxAltFt: num("maxAlt", DEFAULTS.maxAltFt),
       viewNm: num("viewR", DEFAULTS.viewNm), cooldownMin: num("cooldown", DEFAULTS.cooldownMin),
@@ -372,9 +390,15 @@ if (typeof window !== "undefined") (function app() {
       clouds: $("clouds_on").checked, cloudMaxFt: Math.max(500, num("cloudMaxFt", DEFAULTS.cloudMaxFt)), sweep: $("sweep_on").checked,
       autoLocate: $("autoLocate").checked, trails: $("trails").checked, trailSec: Math.max(3, num("trailSec", DEFAULTS.trailSec)),
       source: $("source").value, localUrl: $("localUrl").value.trim(), relayUrl: $("relayUrl").value.trim(), ntfy: $("ntfy").value.trim(),
+      quiet: $("quiet").checked, quietFrom: $("quietFrom").value || DEFAULTS.quietFrom, quietTo: $("quietTo").value || DEFAULTS.quietTo,
+      speak: $("speak").checked, onlyRules: $("onlyRules").checked, rareAlerts: $("rareAlerts").checked, transits: $("transits").checked,
     };
-    localStorage.setItem("overhead.settings", JSON.stringify(settings));
+    // Coordinates typed over a saved place mean you're no longer at that place.
+    const at = currentPlace();
+    if (at && (at.lat !== settings.lat || at.lon !== settings.lon)) settings.place = null;
+    saveSettings();
   }
+  function saveSettings() { localStorage.setItem("overhead.settings", JSON.stringify(settings)); }
   // Sliders: show the value beside each label and apply changes right away.
   // Each slider id -> how to show its value next to the label.
   const SLIDER_TEXT = {
@@ -399,12 +423,15 @@ if (typeof window !== "undefined") (function app() {
   $("weather").onchange = () => { readForm(); draw(); };
   $("mapUnderlay").onchange = () => { readForm(); draw(); };
   $("autoLocate").onchange = () => readForm();
+  for (const id of ["quiet", "quietFrom", "quietTo", "onlyRules", "rareAlerts", "transits"]) $(id).onchange = () => readForm();
+  // Saying something straight away confirms it works, and browsers only allow speech after a tap.
+  $("speak").onchange = () => { readForm(); if (settings.speak) speak("Spoken alerts are on."); };
   $("trails").onchange = () => { readForm(); draw(); if (running) schedule(); };
   $("source").onchange = () => ($("localBox").hidden = $("source").value !== "local");
   // Save: apply everything, flash "Saved", and poll at once if watching.
   $("saveBtn").onclick = () => {
     readForm(); $("saved").textContent = "Saved"; setTimeout(() => ($("saved").textContent = ""), 1500);
-    draw(); refreshMetar(true); if (running) poll().then(schedule);
+    renderPlaces(); draw(); refreshMetar(true); if (running) poll().then(schedule);
   };
   // Location: one helper used by the Settings button and the first-run prompt.
   // ok(lat, lon) or fail(message) is called exactly once; `guard` is our own 20 s
@@ -421,9 +448,10 @@ if (typeof window !== "undefined") (function app() {
   }
   /** Use a new location: fill the form, save, redraw, refresh weather, and start
    *  (or restart) watching from there. */
-  function applyLocation(lat, lon) {
+  function applyLocation(lat, lon, place = null) {
     $("lat").value = (+lat).toFixed(5); $("lon").value = (+lon).toFixed(5);
-    readForm(); draw(); refreshMetar(true);
+    settings.place = place;
+    readForm(); renderPlaces(); draw(); refreshMetar(true);
     lastFix = Date.now();
     if (running) poll().then(schedule); else startWatching();
   }
@@ -476,6 +504,9 @@ if (typeof window !== "undefined") (function app() {
    *  worker on the web, or the native shim in the apps), an ntfy push if a topic is set,
    *  and a vibration (longer for emergencies). `special` is a specialKind() result or similar. */
   async function sendAlert(d, special) {
+    // Quiet hours: nothing but emergencies gets through (it's all still in the log).
+    if (!d.test && !(special && special.kind === "emergency") && X.isQuiet(settings, new Date())) return;
+    if (settings.speak && d.say) speak(d.say);
     if ("Notification" in window && Notification.permission === "granted") {
       // tag = title, so a repeat alert for the same plane replaces the old one instead of stacking.
       const opts = { body: d.body, icon: "icon-192.png", badge: "icon-192.png", tag: d.title, data: { url: d.link } };
@@ -497,6 +528,7 @@ if (typeof window !== "undefined") (function app() {
   }
   // "Send test alert" button: a made-up plane so you can check alerts work.
   $("testBtn").onclick = () => sendAlert({
+    test: true, say: "United Airlines Boeing 737-900 overhead, 8,500 feet, from the west.",
     title: "UAL1234 overhead", link: "https://globe.adsb.lol/",
     body: "Boeing 737-900 (B739)\n8,500 ft ↓ · 245 kt (282 mph)\n0.8 nm away",
   });
@@ -612,32 +644,37 @@ if (typeof window !== "undefined") (function app() {
     }
     try {
       planes = classify(await fetchAircraft(), settings);
-      recordTrails();
+      recordTrails(); recordProfiles(); recordFrame();
       const due = dueAlerts(planes, seen, settings.cooldownMin, Date.now());
       localStorage.setItem("overhead.seen", JSON.stringify(seen));
       // Every alert is also recorded in the log (newest first).
-      const logEntry = (p, d, kind) => history.unshift({ t: Date.now(), title: d.title, body: d.body, link: d.link,
-        kind, hex: p.ac.hex, r: p.ac.r, cs: (p.ac.flight || "").trim(), type: p.ac.t, alt: p.alt });
+      const logEntry = (p, d, kind) => {
+        const e = { t: Date.now(), title: d.title, body: d.body, link: d.link,
+          kind, hex: p.ac.hex, r: p.ac.r, cs: (p.ac.flight || "").trim(), type: p.ac.t, alt: p.alt,
+          airline: d.airline && d.airline.name, from: d.leg && d.leg.from[0], to: d.leg && d.leg.to[0] };
+        history.unshift(e); keepForever(e);
+      };
       // 1. Overhead alerts: planes inside the radius that haven't alerted within the cooldown.
       for (const p of due) {
         await enrich(p.ac);
-        const d = describe(p), sp = specialKind(p.ac, settings);
+        const d = await fullDescribe(p), sp = flagFor(p);
         if (sp) d.title = `${sp.emoji} ${d.title} · ${sp.label}`;
         logEntry(p, d, "overhead");
-        sendAlert(d, sp);
+        if (!muted(sp)) sendAlert(d, sp);
       }
       // 2. Special alerts (emergency, watchlist, military, helicopter): anywhere on the radar.
       // special alerts fire anywhere within radar range, once per aircraft per cooldown
       const now = Date.now();
       for (const p of planes) {
         if (p.dist > settings.viewNm || p.overhead) continue;
-        const sp = specialKind(p.ac, settings);
-        if (!sp) continue;
+        const sp = flagFor(p);
+        if (!sp || muted(sp)) continue;
         const key = `${sp.kind}:${p.ac.hex}`;
         if (now - (seenSpecial[key] || 0) < settings.cooldownMin * 60000) continue;
         seenSpecial[key] = now;
         await enrich(p.ac);
-        const d = describe(p);
+        const d = await fullDescribe(p, "nearby");
+        d.say = `${sp.label}. ${d.say}`;
         d.title = `${sp.emoji} ${sp.label}: ${p.ac.r || d.callsign} ${p.dist.toFixed(1)} nm ${compass(p.brg)}`;
         logEntry(p, d, sp.kind);
         sendAlert(d, sp);
@@ -654,14 +691,38 @@ if (typeof window !== "undefined") (function app() {
         if (now - (seen[p.ac.hex] || 0) < settings.cooldownMin * 60000) continue; // already alerted overhead
         seenSpecial[key] = now;
         await enrich(p.ac);
-        const d = describe(p), sp = specialKind(p.ac, settings);
-        const from = compass(p.brg);
         // Round the countdown to 5 s (minimum 5) so it doesn't look falsely precise.
-        d.title = `${sp ? sp.emoji + " " : ""}${p.ac.r || d.callsign} overhead in ~${Math.max(5, Math.round(a.t / 5) * 5)} s from the ${from}`;
+        const secs = Math.max(5, Math.round(a.t / 5) * 5);
+        const d = await fullDescribe(p, `overhead in about ${secs} seconds`), sp = flagFor(p);
+        const from = compass(p.brg);
+        d.title = `${sp ? sp.emoji + " " : ""}${p.ac.r || d.callsign} overhead in ~${secs} s from the ${from}`;
         // Replace the "x nm away" line with where it will pass and where it is now.
         d.body = d.body.replace(/\n[^\n]*nm away/, `\nPasses ${a.d.toFixed(1)} nm from you, now ${p.dist.toFixed(1)} nm ${from}`);
         logEntry(p, d, "approach");
-        sendAlert(d, { kind: "approach", tag: "eyes", priority: 4 });
+        if (!muted(sp)) sendAlert(d, { kind: "approach", tag: "eyes", priority: 4 });
+      }
+      // 4. Logbook, and an alert when it shows a type is new or seldom seen here.
+      for (const p of planes) {
+        const rare = await logPlane(p, now);
+        if (!rare || !settings.rareAlerts || settings.onlyRules) continue;
+        const d = await fullDescribe(p, "nearby"), name = TYPE_NAMES[p.ac.t] || p.ac.t;
+        const what = rare.kind === "first" ? `First ${name} you've seen` : `${name}: first in ${rare.days} days`;
+        d.title = `✨ ${what}`; d.say = `${what}. ${d.say}`;
+        logEntry(p, d, "rare");
+        sendAlert(d, { kind: "rare", tag: "sparkles", priority: 4 });
+      }
+      // 5. Sun and Moon crossings, unless the nearest airport reports a mostly cloudy sky.
+      if (settings.transits && !settings.onlyRules && !overcast()) for (const p of planes) {
+        if (seenSpecial[`transit:${p.ac.hex}`]) continue;
+        const tr = X.transitOf(p, Date.now(), settings.lat, settings.lon, groundFt());
+        if (!tr || tr.sec < 5) continue;
+        seenSpecial[`transit:${p.ac.hex}`] = now;
+        const d = await fullDescribe(p, "nearby"), secs = Math.round(tr.sec), at = (tr.body === "Sun" ? X.sunAt : X.moonAt)(Date.now(), settings.lat, settings.lon);
+        d.title = `${tr.body === "Sun" ? "☀️" : "🌙"} ${p.ac.r || d.callsign} may cross the ${tr.body} in ~${secs} s`;
+        d.body = `${X.lookText(at)}\n${d.body}` + (tr.body === "Sun" ? "\nNever look at the Sun, or point a camera at it, without a solar filter." : "");
+        d.say = `Plane may cross the ${tr.body} in ${secs} seconds. ${X.lookText(at).replace(/ \(.*/, "")}.`;
+        logEntry(p, d, "transit");
+        sendAlert(d, { kind: "transit", tag: tr.body === "Sun" ? "sunny" : "crescent_moon", priority: 4 });
       }
       // Forget expired special/approach keys, and keep at most 31 days / 5,000 log entries.
       for (const k of Object.keys(seenSpecial)) if (now - seenSpecial[k] > settings.cooldownMin * 60000) delete seenSpecial[k];
@@ -674,7 +735,7 @@ if (typeof window !== "undefined") (function app() {
     } catch (e) {
       setStatus("Can't reach flight data: " + e.message, "err");
     }
-    renderList(); renderLog(); draw(); renderPhoto();
+    renderList(); renderLog(); draw(); renderPhoto(); renderBook(); renderWall();
   }
 
   // True while watching (polling); toggled by the Start/Stop button.
@@ -706,9 +767,10 @@ if (typeof window !== "undefined") (function app() {
   /** Quietly get a fresh location and apply it. Only if there's no saved location at all
    *  does a failure open the location prompt (with the error and the manual fields). */
   function autoLocate() {
-    if (locating || settings.autoLocate === false) return;
+    if (locating || settings.autoLocate === false || settings.place) return;
     locating = true;
-    locate((lat, lon) => { locating = false; applyLocation(lat, lon); },
+    // Ignore the answer if a saved place was picked while waiting for it.
+    locate((lat, lon) => { locating = false; if (!settings.place) applyLocation(lat, lon); },
            msg => {
              locating = false;
              if (settings.lat == null) { setStatus("Set your location to start", "err"); askForLocation(); $("locMsg").textContent = msg; $("locManual").hidden = false; }
@@ -740,12 +802,12 @@ if (typeof window !== "undefined") (function app() {
    *  first, with overhead planes and the selected plane highlighted. Tapping the callsign
    *  opens the live map; tapping elsewhere on a row selects the plane. */
   function renderList() {
-    const shown = planes.filter(p => p.dist <= settings.viewNm).slice(0, 30);
+    const shown = shownPlanes().filter(p => p.dist <= settings.viewNm).slice(0, 30);
     $("list").innerHTML = shown.length ? shown.map(p => {
       const d = describe(p);
       return `<div class="plane${p.overhead ? " over" : ""}${p.ac.hex === selectedHex ? " sel" : ""}" data-hex="${esc(p.ac.hex || "")}">
         <div><div class="cs"><a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(d.callsign)}</a>${p.overhead ? '<span class="badge">OVERHEAD</span>' : ""}</div>
-        <div class="kind">${esc(d.kind)}</div></div>
+        <div class="kind">${airlineTag(p.ac)}${esc(d.kind)}</div></div>
         <div class="nums"><div>${esc(d.alt)}</div><div class="kind">${esc(d.speed)} · ${p.dist.toFixed(1)} nm</div></div>
       </div>`;
     }).join("") : `<div class="muted" style="padding-top:8px">No aircraft within ${settings.viewNm} nm right now.</div>`;
@@ -811,6 +873,7 @@ if (typeof window !== "undefined") (function app() {
       const l = String(p.license || "").toLowerCase();
       const lic = !l ? "" : l === "pdm" ? "Public domain" : l === "cc0" ? "CC0" : `CC ${l.toUpperCase()} ${p.license_version || ""}`.trim();
       return { src: p.url, thumb: p.thumbnail, link: p.foreign_landing_url || p.url,
+               free: ["by", "by-sa", "cc0", "pdm"].includes(l),   // may be reused on a share card
                credit: `© ${p.creator || "unknown"}${lic ? ` (${lic})` : ""}`, site: p.source ? `${p.source} via Openverse` : "Openverse" };
     } catch { return null; }
   }
@@ -829,7 +892,7 @@ if (typeof window !== "undefined") (function app() {
       // The artist field is HTML; strip the tags for the credit line.
       const artist = ((meta.Artist || {}).value || "").replace(/<[^>]*>/g, "").trim() || "Wikimedia Commons contributor";
       const lic = (meta.LicenseShortName || {}).value || "";
-      return { src: ii.thumburl || ii.url, link: ii.descriptionurl, credit: `© ${artist}${lic ? ` (${lic})` : ""}`, site: "Wikimedia Commons" };
+      return { src: ii.thumburl || ii.url, link: ii.descriptionurl, free: /^(CC BY(-SA)? \d|CC0|Public domain)/i.test(lic), credit: `© ${artist}${lic ? ` (${lic})` : ""}`, site: "Wikimedia Commons" };
     } catch { return null; }
   }
   // Type name -> example photo (or null), so each model is only looked up once.
@@ -855,12 +918,13 @@ if (typeof window !== "undefined") (function app() {
   /** Fill the right-hand pane with the selected plane, or else the closest overhead plane:
    *  its photo (from fetchPhoto), credit, and registration/type/altitude/speed/distance. */
   async function renderPhoto() {
-    const box = $("photoBody");
+    const box = $("photoBody"), planes = shownPlanes();
     let p = selectedHex && planes.find(x => x.ac.hex === selectedHex);
     if (selectedHex && !p) selectedHex = null;   // selected plane left the area
     $("paneTitle").textContent = p ? "Selected aircraft" : "Overhead now";
     $("paneClear").hidden = !p;
     if (!p) p = planes.filter(x => x.overhead).sort((a, b) => a.dist - b.dist)[0];
+    renderDetails(p);
     if (!p) { photoShownFor = null; box.innerHTML = '<div class="noimg">No aircraft overhead right now.<br>Tap a plane on the radar to see it here.</div>'; return; }
     await enrich(p.ac);
     const d = describe(p);
@@ -906,6 +970,7 @@ if (typeof window !== "undefined") (function app() {
 
   /** Start and end times (ms) for the log's period picker: today, yesterday or the last 7 days. */
   function logRange() {
+    if (LONG_RANGES[$("logRange").value]) return [LONG_RANGES[$("logRange").value](), Infinity];
     const v = $("logRange").value, d0 = new Date(); d0.setHours(0, 0, 0, 0);
     const day = 86400000, start = d0.getTime();
     return v === "yesterday" ? [start - day, start] : v === "week" ? [start - 6 * day, Infinity] : [start, Infinity];
@@ -916,7 +981,7 @@ if (typeof window !== "undefined") (function app() {
    *  the top 5 types (counting overhead passes only), and the list of every alert. */
   function renderLog() {
     const [from, to] = logRange();
-    const entries = history.filter(h => h.t >= from && h.t < to);
+    const entries = (longLog || history).filter(h => h.t >= from && h.t < to);
     const over = entries.filter(h => (h.kind || "overhead") === "overhead");
     const st = logStats(over);
     const max = Math.max(1, ...st.hours);
@@ -935,7 +1000,7 @@ if (typeof window !== "undefined") (function app() {
       `<div class="${h.kind && h.kind !== "overhead" ? "special " + h.kind : ""}"><b>${esc(h.title)}</b> <span class="muted">${new Date(h.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span><br>${esc(h.body).replace(/\n/g, " · ")}</div>`
     ).join("") : '<div class="muted">No alerts in this period.</div>';
   }
-  $("logRange").onchange = renderLog;
+  $("logRange").onchange = loadLog;
 
   // Map underlay: Esri World Dark Gray Canvas tiles (no API key needed), drawn faintly inside the radar circle.
   // Tile key "z/x/y" -> Image; capped at 300 tiles, oldest dropped first.
@@ -1218,6 +1283,7 @@ if (typeof window !== "undefined") (function app() {
    *  with north up. Colours come from the CSS variables in index.html. */
   function draw() {
     const c = $("radar"), g = c.getContext("2d"), W = c.width, C = W / 2, R = W / 2 - 30;
+    const planes = shownPlanes();   // live planes, or the past during a replay
     // Read colours from the stylesheet so the canvas matches the page's theme.
     const css = getComputedStyle(document.documentElement);
     const col = n => css.getPropertyValue(n).trim();
@@ -1299,7 +1365,7 @@ if (typeof window !== "undefined") (function app() {
       : (airports.length && settings.lat != null ? `No airports within ${Math.round(settings.viewNm * 1.5)} nm` : "");
     g.lineWidth = 2;
     // breadcrumb trails (older dots fade out)
-    if (settings.trails !== false && settings.lat != null) {
+    if (settings.trails !== false && settings.lat != null && !replay) {
       const now = Date.now(), keep = (settings.trailSec || 15) * 1000;
       const overheadHex = new Set(planes.filter(p => p.overhead).map(p => p.ac.hex));
       for (const [hex, list] of trails) {
@@ -1363,8 +1429,632 @@ if (typeof window !== "undefined") (function app() {
     }
   }
 
+  /* ---------- long-term storage ---------- */
+
+  // IndexedDB holds what is too big for localStorage:
+  //   log     every alert ever logged, indexed by time (localStorage keeps only the last 31 days)
+  //   frames  where every plane was, every 10 s for the last 24 hours, for the replay
+  //   kv      cached route files, and small markers
+  // Everything still works without it (private browsing can block it), minus the long history.
+  const dbReady = new Promise(resolve => {
+    try {
+      const rq = indexedDB.open("overhead", 1);
+      rq.onupgradeneeded = () => {
+        rq.result.createObjectStore("log", { autoIncrement: true }).createIndex("t", "t");
+        rq.result.createObjectStore("frames", { keyPath: "t" });
+        rq.result.createObjectStore("kv");
+      };
+      rq.onsuccess = () => resolve(rq.result);
+      rq.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  /** Run one IndexedDB request and return its result, or undefined if anything goes wrong. */
+  async function dbDo(store, mode, fn) {
+    const db = await dbReady;
+    if (!db) return undefined;
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction(store, mode), rq = fn(tx.objectStore(store));
+        tx.oncomplete = () => resolve(rq.result);
+        tx.onerror = tx.onabort = () => { console.warn("storage failed", tx.error); resolve(undefined); };
+      } catch (e) { console.warn("storage failed", e); resolve(undefined); }
+    });
+  }
+  // Ask the browser not to clear the logbook and history when space runs low.
+  try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+
+  /** Add an alert to the permanent log (and to the list on screen, if a long range is showing). */
+  function keepForever(e) {
+    if (longLog) longLog.unshift(e);
+    dbDo("log", "readwrite", s => s.add(e));
+  }
+  // First run of this version: copy the existing 31-day log into the permanent one.
+  // Read `history` now, before new alerts are added, so nothing is copied twice.
+  const oldLog = history.slice();
+  dbDo("kv", "readonly", s => s.get("logCopied")).then(async done => {
+    if (done || !(await dbReady)) return;
+    await dbDo("log", "readwrite", s => { let rq = s.count(); for (const e of oldLog) rq = s.add(e); return rq; });
+    dbDo("kv", "readwrite", s => s.put(true, "logCopied"));
+  });
+
+  // Log ranges longer than the 31 days in localStorage: how far back each one starts.
+  const daysAgo = n => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return d.getTime(); };
+  const LONG_RANGES = { month: () => daysAgo(29), year: () => daysAgo(364), all: () => 0 };
+  let longLog = null;   // entries for the long range on screen, newest first; null = use `history`
+  /** Show the chosen log range, reading the permanent log first when the range needs it. */
+  async function loadLog() {
+    const range = $("logRange").value, from = LONG_RANGES[range];
+    longLog = null;
+    if (from) {
+      const rows = await dbDo("log", "readonly", s => s.index("t").getAll(IDBKeyRange.lowerBound(from())));
+      if ($("logRange").value !== range) return;   // changed again meanwhile
+      if (rows) longLog = rows.reverse();
+    }
+    renderLog();
+  }
+  $("csvBtn").onclick = () => {
+    const [from, to] = logRange(), rows = (longLog || history).filter(h => h.t >= from && h.t < to);
+    if (!rows.length) { note("logNote", "Nothing to export in this period."); return; }
+    // The leading mark tells Excel the file is UTF-8.
+    shareFile(`overhead-${$("logRange").value}.csv`, new Blob(["\uFEFF" + X.toCSV(rows)], { type: "text/csv" }), "logNote");
+  };
+  /** Show a short message in an element for a few seconds. */
+  function note(id, text) { const el = $(id); el.textContent = text; clearTimeout(el.noteTimer); el.noteTimer = setTimeout(() => (el.textContent = ""), 4000); }
+
+  /** Hand a file to the person: the native share sheet in the apps, the browser's on phones,
+   *  and a download everywhere else. */
+  async function shareFile(name, blob, noteId) {
+    if (window.__ovShare) {
+      const b64 = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1]); r.readAsDataURL(blob); });
+      return window.__ovShare(name, blob.type, b64);
+    }
+    const file = new File([blob], name, { type: blob.type });
+    if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { return await navigator.share({ files: [file] }); } catch (e) { if (e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    note(noteId, `Saved ${name}`);
+  }
+
+  /** Say something aloud: the phone's own voice in the apps, the browser's elsewhere. */
+  function speak(text) {
+    if (window.__ovSpeak) return window.__ovSpeak(text);
+    if (!("speechSynthesis" in window)) return;
+    const u = new SpeechSynthesisUtterance(text); u.lang = "en-US";
+    speechSynthesis.speak(u);
+  }
+
+  /* ---------- airline and route ---------- */
+
+  // Routes come from the public-domain Virtual Radar Server list on GitHub, one file per
+  // airline. Only the airline's code is requested, never your location or the flight, and
+  // each file is kept for two weeks.
+  const ROUTE_URL = "https://raw.githubusercontent.com/vradarserver/standing-data/main/routes/schema-01/";
+  const routeFiles = new Map();   // file name -> promise of its text ("" = no such file, null = couldn't load)
+  function routeFile(name) {
+    if (!routeFiles.has(name)) routeFiles.set(name, (async () => {
+      const kept = await dbDo("kv", "readonly", s => s.get("route:" + name));
+      if (kept && Date.now() - kept.t < 14 * 86400000) return kept.text;
+      try {
+        const r = await fetch(`${ROUTE_URL}${name[0]}/${name}.csv`, { referrerPolicy: "no-referrer", credentials: "omit" });
+        if (!r.ok && r.status !== 404) throw new Error(`HTTP ${r.status}`);
+        const text = r.ok ? await r.text() : "";
+        dbDo("kv", "readwrite", s => s.put({ t: Date.now(), text }, "route:" + name));
+        return text;
+      } catch {
+        // Offline or busy: use an old copy if there is one, and try again in 10 minutes.
+        setTimeout(() => routeFiles.delete(name), 600000);
+        return kept ? kept.text : null;
+      }
+    })());
+    return routeFiles.get(name);
+  }
+  const routeCodes = new Map();   // callsign -> airport codes, or null if it has no listed route
+  /** The leg a plane is flying (see routeLeg in extras.js), or null if unknown. */
+  async function routeOf(p) {
+    const cs = X.parseCallsign(p.ac.flight);
+    if (!cs) return null;
+    if (!routeCodes.has(cs.key)) {
+      // The biggest airlines are split into one file per first digit.
+      const text = (await routeFile(`${cs.code}-all`)) || (await routeFile(`${cs.code}-${cs.number[0]}`));
+      if (text == null) return null;
+      routeCodes.set(cs.key, X.routeInFile(text, cs.key));
+    }
+    return X.routeLeg(routeCodes.get(cs.key), routeAirports, p.ac.lat, p.ac.lon);
+  }
+
+  /** describe() plus airline and route, for alerts and the log. An alert can't wait long for a
+   *  route, so it goes out without one after 2.5 seconds. `lead` starts the spoken text. */
+  async function fullDescribe(p, lead) {
+    const d = describe(p);
+    d.airline = X.airlineOf(p.ac, airlines);
+    d.leg = await Promise.race([routeOf(p).catch(() => null), new Promise(r => setTimeout(r, 2500, null))]);
+    const extra = [d.airline && d.airline.name, d.leg && X.routeWords(d.leg)].filter(Boolean).join(" · ");
+    if (extra) d.body = `${extra}\n${d.body}`;
+    d.say = X.spokenAlert(p, { typeName: (TYPE_NAMES[p.ac.t] || "").split(" / ")[0], airline: d.airline, leg: d.leg, lead });
+    return d;
+  }
+
+  const isHeli = ac => ac.category === "A7" || HELI_TYPES.has(ac.t);
+  /** Why a plane gets a special alert: an emergency first, then your own rules, then the rest. */
+  function flagFor(p) {
+    const sp = specialKind(p.ac, settings);
+    if (sp && sp.kind === "emergency") return sp;
+    const r = X.matchRule(p, settings.rules, isHeli);
+    return r ? { kind: "rule", label: r.name || X.ruleText(r), emoji: "🔔", tag: "bell", priority: 4 } : sp;
+  }
+  /** With "only my rules" on, everything else is logged but silent (except emergencies and the watchlist). */
+  const muted = sp => settings.onlyRules && !(sp && ["emergency", "rule", "watch"].includes(sp.kind));
+
+  // Airline badge: its two-letter code on a colour worked out from the airline's code, so each
+  // airline always looks the same. Real logos are trademarks with no free licence for apps.
+  const hueOf = code => [...code].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const airlineBadge = a => `<span class="al" style="background:hsl(${hueOf(a.code)} 55% 32%)">${esc(a.iata || a.code)}</span>`;
+  function airlineTag(ac) { const a = X.airlineOf(ac, airlines); return a ? `${airlineBadge(a)}${esc(a.name)} · ` : ""; }
+
+  /* ---------- details of the selected plane ---------- */
+
+  /** Your height above sea level in feet, from the nearest weather station (metres). */
+  const groundFt = () => (metar && typeof metar.elev === "number" ? metar.elev * 3.28084 : 0);
+  /** True when a broken or overcast layer hides the sky, so Sun and Moon alerts are pointless. */
+  const overcast = () => !!((metar && metar.clouds) || []).some(c => c && COVER_RANK[c.cover] >= 3);
+
+  // Altitude and speed of each plane while it's in range: hex -> [{ t, alt, gs }], up to an hour.
+  const profiles = new Map();
+  function recordProfiles() {
+    const now = Date.now();
+    for (const p of planes) {
+      if (!p.ac.hex || typeof p.alt !== "number") continue;
+      const list = profiles.get(p.ac.hex) || [];
+      if (!list.length || now - list[list.length - 1].t >= 5000) list.push({ t: now, alt: p.alt, gs: p.ac.gs });
+      while (now - list[0].t > 3600000) list.shift();
+      profiles.set(p.ac.hex, list);
+    }
+    for (const [hex, list] of profiles) if (now - list[list.length - 1].t > 600000) profiles.delete(hex);
+  }
+
+  let detailPlane = null;   // the plane whose details are on screen
+  /** Fill the panel under the photo: route, whether you can see and hear it, facts and charts. */
+  async function renderDetails(p) {
+    $("details").hidden = !p;
+    if (!p) { detailPlane = null; return; }
+    const fresh = !detailPlane || detailPlane.ac.hex !== p.ac.hex;
+    detailPlane = p;
+    if (fresh) { $("dRoute").innerHTML = ""; $("detailNote").textContent = ""; }
+    const f = facts[p.ac.t], look = X.lookAngles(p, groundFt()), al = X.airlineOf(p.ac, airlines);
+    $("dAirline").innerHTML = al ? `${airlineBadge(al)}<b>${esc(al.name)}</b>` : p.ac.ownOp ? esc(titleCase(p.ac.ownOp)) : "";
+
+    const rows = [];
+    if (look && p.alt !== "ground") {
+      const v = X.visibility(p, { look, metar, spanFt: f && f[2], sunEl: X.sunAt(Date.now(), settings.lat, settings.lon).el });
+      rows.push(`<div class="see"><b>Can I see it?</b><span>${esc(v.verdict)} · ${v.score}/100</span></div>
+        <div class="meter" role="img" aria-label="${v.score} out of 100"><i style="width:${v.score}%"></i></div>
+        <div class="muted">${esc(X.lookText(look))}${v.why ? `. It's ${esc(v.why)}` : ""}${v.hasWeather ? "" : ". No weather report nearby, so clouds aren't counted"}.</div>`);
+      const s = X.soundOf(p, look, { f, heli: isHeli(p.ac), tempC: metar && metar.temp });
+      if (s) rows.push(`<div class="see"><b>Sound</b><span>${s.audible ? `about ${s.db} dB` : "Too quiet to hear"}</span></div>
+        <div class="muted">${s.audible ? `Roughly ${esc(s.like)}. What it does now, you hear ${s.delay < 1.5 ? "about a second" : `${Math.round(s.delay)} seconds`} later.`
+          : `It's ${(look.slant / 5280).toFixed(1)} miles from you in a straight line.`}</div>`);
+      const tr = !replay && X.transitOf(p, Date.now(), settings.lat, settings.lon, groundFt());
+      if (tr) rows.push(`<div class="see"><b>${tr.body === "Sun" ? "☀️ Sun" : "🌙 Moon"} crossing</b><span>in ~${Math.round(tr.sec)} s</span></div>`);
+    }
+    $("dSky").innerHTML = rows.join("");
+    const list = X.factRows(f, p.ac, new Date().getFullYear());
+    $("dFacts").innerHTML = list.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+    $("dFactsBox").hidden = !list.length;
+    renderProfile(p.ac.hex);
+
+    const leg = await routeOf(p).catch(() => null);
+    if (detailPlane !== p) return;   // another plane was picked, or a newer update is on its way
+    $("dRoute").innerHTML = !leg ? "" : `<div class="rt"><div><b>${esc(leg.from[0])}</b><span>${esc(leg.from[1])}</span></div>
+        <div class="rtbar"><i style="width:${Math.round(100 * leg.done / (leg.done + leg.left))}%"></i></div>
+        <div><b>${esc(leg.to[0])}</b><span>${esc(leg.to[1])}</span></div></div>
+      <div class="muted">Usual route for this flight number · ${Math.round(leg.direct).toLocaleString("en-US")} nm, ${Math.round(leg.left).toLocaleString("en-US")} nm to go</div>`;
+  }
+
+  /** Altitude and speed charts, one above the other. Left alone while a finger or pointer is on them. */
+  function renderProfile(hex) {
+    const box = $("dProfile");
+    if (box.matches(":hover") && box.dataset.shows === hex) return;
+    box.dataset.shows = hex;
+    const pts = profiles.get(hex) || [];
+    box.innerHTML = pts.length < 3 ? '<div class="muted">The altitude and speed charts fill in while the plane is in range.</div>'
+      : lineChart(pts, "alt", "Altitude", "ft") + lineChart(pts, "gs", "Ground speed", "kt");
+  }
+  /** One small line chart as SVG. The points travel with it (data-pts) for the hover readout. */
+  function lineChart(all, key, title, unit) {
+    const pts = all.filter(p => typeof p[key] === "number");
+    if (pts.length < 3) return "";
+    const W = 320, H = 84, L = 2, R = 8, T = 8, B = 6, t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+    let lo = Math.min(...pts.map(p => p[key])), hi = Math.max(...pts.map(p => p[key]));
+    // Level flight should look level, so never zoom in on less than 1,000 ft or 40 kt.
+    const least = key === "alt" ? 1000 : 40, mid = (lo + hi) / 2;
+    if (hi - lo < least) { lo = Math.max(0, mid - least / 2); hi = lo + least; }
+    const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    const xy = pts.map(p => [+x(p.t).toFixed(1), +y(p[key]).toFixed(1), Math.round(p[key]), p.t]);
+    const clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), fmt = v => Math.round(v).toLocaleString("en-US");
+    const last = xy[xy.length - 1];
+    return `<figure class="lc" data-unit="${unit}" data-pts='${JSON.stringify(xy)}'>
+      <figcaption><span>${title}</span><b data-now="${fmt(last[2])} ${unit}">${fmt(last[2])} ${unit}</b></figcaption>
+      <div class="lcp"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${title}: from ${fmt(xy[0][2])} to ${fmt(last[2])} ${unit}">
+        <line class="gl" x1="0" x2="${W}" y1="${y(hi)}" y2="${y(hi)}"/><line class="gl" x1="0" x2="${W}" y1="${y(lo)}" y2="${y(lo)}"/>
+        <polyline points="${xy.map(p => p[0] + "," + p[1]).join(" ")}"/><circle class="end" cx="${last[0]}" cy="${last[1]}" r="4"/>
+        <line class="ch" y1="0" y2="${H}" hidden/><circle class="hov" r="4" hidden/></svg>
+        <span class="hi">${fmt(hi)}</span><span class="lo">${fmt(lo)}</span></div>
+      <div class="lcx"><span>${clock(t0)}</span><span>${clock(t1)}</span></div></figure>`;
+  }
+  // Hover or drag along a chart to read any point; the value appears in its heading.
+  $("dProfile").addEventListener("pointermove", e => {
+    const fig = e.target.closest(".lc"); if (!fig) return;
+    const svg = fig.querySelector("svg"), r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * 320;
+    const pt = JSON.parse(fig.dataset.pts).reduce((a, b) => (Math.abs(b[0] - px) < Math.abs(a[0] - px) ? b : a));
+    const line = svg.querySelector(".ch"), dot = svg.querySelector(".hov");
+    line.removeAttribute("hidden"); dot.removeAttribute("hidden");
+    line.setAttribute("x1", pt[0]); line.setAttribute("x2", pt[0]); dot.setAttribute("cx", pt[0]); dot.setAttribute("cy", pt[1]);
+    fig.querySelector("figcaption b").textContent = `${pt[2].toLocaleString("en-US")} ${fig.dataset.unit} at ${new Date(pt[3]).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  });
+  $("dProfile").addEventListener("pointerleave", () => { if (detailPlane) renderProfile(detailPlane.ac.hex); });
+
+  /* ---------- share card ---------- */
+
+  /** Load an image so it can be drawn on a canvas and exported; null if the site doesn't allow it. */
+  const loadImage = src => new Promise(ok => {
+    const img = new Image(); img.crossOrigin = "anonymous"; img.referrerPolicy = "no-referrer";
+    const timer = setTimeout(ok, 8000, null);
+    img.onload = () => { clearTimeout(timer); ok(img); }; img.onerror = () => { clearTimeout(timer); ok(null); };
+    img.src = src;
+  });
+  /** A photo of this exact plane under a free licence. Planespotters and Airport-Data photos
+   *  belong to their photographers and may not be copied, so they never go on a card. */
+  async function freePhoto(reg) {
+    for (const find of [commonsPhoto, openversePhoto]) {
+      const ph = reg && await find(reg);
+      if (!ph || !ph.free) continue;
+      const img = await loadImage(ph.src) || (ph.thumb && await loadImage(ph.thumb));
+      if (img) return { img, credit: `${ph.credit}, ${ph.site}` };
+    }
+    return null;
+  }
+  $("shareBtn").onclick = async () => {
+    const p = detailPlane; if (!p) return;
+    $("shareBtn").disabled = true; $("detailNote").textContent = "Making the card…";
+    try {
+      const blob = await shareCard(p);
+      $("detailNote").textContent = "";
+      await shareFile(`overhead-${(p.ac.r || describe(p).callsign).replace(/[^A-Za-z0-9-]/g, "")}.png`, blob, "detailNote");
+    } catch (e) { console.warn(e); note("detailNote", "Couldn't make the card."); }
+    $("shareBtn").disabled = false;
+  };
+  /** Draw a 1080 x 1350 picture of a plane: photo or drawing, name, route and numbers. It
+   *  leaves out your location and the plane's distance and direction from you. */
+  async function shareCard(p) {
+    const d = describe(p), al = X.airlineOf(p.ac, airlines);
+    const [ph, leg] = await Promise.all([freePhoto(p.ac.r), routeOf(p).catch(() => null)]);
+    const c = document.createElement("canvas"), W = c.width = 1080, H = c.height = 1350, g = c.getContext("2d"), PH = 720;
+    const font = (px, w = 400) => (g.font = `${w} ${px}px -apple-system, "Segoe UI", Roboto, sans-serif`);
+    // Shrink text until it fits, so long names stay on the card.
+    const fit = (text, x, y, max, px, w) => { do font(px, w); while (g.measureText(text).width > max && (px -= 2) > 18); g.fillText(text, x, y); };
+    g.fillStyle = "#0b1220"; g.fillRect(0, 0, W, H);
+    if (ph) {
+      const k = Math.max(W / ph.img.width, PH / ph.img.height), w = ph.img.width * k, h = ph.img.height * k;
+      g.save(); g.beginPath(); g.rect(0, 0, W, PH); g.clip(); g.drawImage(ph.img, (W - w) / 2, (PH - h) / 2, w, h); g.restore();
+      g.fillStyle = "rgba(11,18,32,.75)"; g.fillRect(0, PH - 44, W, 44);
+      g.fillStyle = "#c5cfe3"; fit(`Photo: ${ph.credit}`, 24, PH - 15, W - 48, 22);
+    } else {   // radar rings with the plane pointing the way it's flying
+      g.strokeStyle = "#22304d"; g.lineWidth = 3;
+      for (const r of [110, 220, 330]) { g.beginPath(); g.arc(W / 2, PH / 2, r, 0, 2 * Math.PI); g.stroke(); }
+      g.save(); g.translate(W / 2, PH / 2); g.rotate((p.ac.track || 0) * Math.PI / 180); g.scale(9, 9);
+      g.fillStyle = "#f5b84b"; g.beginPath(); g.moveTo(0, -18); g.lineTo(12, 14); g.lineTo(0, 7); g.lineTo(-12, 14); g.closePath(); g.fill(); g.restore();
+    }
+    g.fillStyle = "#e6ecf7"; fit(TYPE_NAMES[p.ac.t] || d.kind, 60, PH + 100, W - 120, 64, 800);
+    g.fillStyle = "#8a99b8"; fit([al && al.name, d.callsign, p.ac.r !== d.callsign && p.ac.r].filter(Boolean).join(" · "), 60, PH + 158, W - 120, 36);
+    if (leg) { g.fillStyle = "#4fd1a5"; fit(X.routeLabel(leg), 60, PH + 222, W - 120, 40, 600); }
+    const stats = [["Altitude", d.alt], ["Speed", typeof p.ac.gs === "number" ? `${Math.round(p.ac.gs)} kt` : "Unknown"],
+      ["Seen", new Date(replay ? replay.t : Date.now()).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })]];
+    stats.forEach(([k, v], i) => {
+      const x = 60 + i * 325;
+      g.fillStyle = "#121b2e"; g.beginPath(); g.roundRect ? g.roundRect(x, PH + 270, 305, 170, 24) : g.rect(x, PH + 270, 305, 170); g.fill();
+      g.fillStyle = "#8a99b8"; font(28); g.fillText(k, x + 26, PH + 326);
+      g.fillStyle = "#e6ecf7"; fit(v, x + 26, PH + 394, 255, 44, 700);
+    });
+    g.fillStyle = "#8a99b8"; font(28); g.fillText("✈ Seen with Overhead", 60, H - 60);
+    return new Promise((ok, fail) => c.toBlob(b => (b ? ok(b) : fail(new Error("no image"))), "image/png"));
+  }
+
+  /* ---------- point to find ---------- */
+
+  // The apps read the phone's motion sensors natively and call __ovMotion(matrix, north).
+  // Browsers have orientation events instead. Desktops have neither, so the button stays hidden.
+  const canFind = !!window.__ovMotionStart || (!nativeApp && "DeviceOrientationEvent" in window && matchMedia("(pointer: coarse)").matches);
+  $("findBtn").hidden = !canFind;
+  let finding = null;   // { hex, stop } while the finder is open
+  $("findBtn").onclick = async () => {
+    const p = detailPlane; if (!p) return;
+    // iPhone browsers ask before sharing motion data, and only right after a tap.
+    if (!window.__ovMotionStart && typeof DeviceOrientationEvent.requestPermission === "function") {
+      const ok = await DeviceOrientationEvent.requestPermission().catch(() => "denied");
+      if (ok !== "granted") { note("detailNote", "Motion access is off, so the arrow can't work. " + X.lookText(X.lookAngles(p, groundFt()) || { az: p.brg, el: 0 }) + "."); return; }
+    }
+    openFinder(p.ac.hex);
+  };
+  function openFinder(hex) {
+    const box = $("finder"), msg = $("finderMsg"), arrow = $("finderArrow");
+    box.hidden = false; box.classList.remove("on");
+    msg.textContent = "Hold your phone up and look through it, like taking a photo."; arrow.style.opacity = 0.2;
+    let got = false;
+    /** One sensor reading: aim the arrow. m = device-to-world matrix, north = compass correction. */
+    const update = (m, north) => {
+      const p = planes.find(x => x.ac.hex === hex);
+      if (!p) { msg.textContent = "That plane has left your area."; arrow.style.opacity = 0.2; box.classList.remove("on"); return; }
+      got = true;
+      // Move the plane along its track since its last report, so the arrow doesn't lag.
+      const age = (Date.now() - polledAt) / 1000 + (p.ac.seen_pos || 0);
+      const look = X.lookAngles(X.ahead(p, Math.min(30, age), settings.lat, settings.lon), groundFt());
+      if (!look) { msg.textContent = "This plane isn't sending its altitude."; return; }
+      const angle = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+      const to = X.pointer(m, look.az, look.el, angle, north), there = to.off < 10;
+      box.classList.toggle("on", there);
+      arrow.style.opacity = 1; arrow.style.transform = there ? "scale(.7)" : `rotate(${to.turn}deg)`;
+      msg.textContent = there ? "There it is!" : `${Math.round(to.off)}° away`;
+      $("finderInfo").textContent = `${p.ac.r || describe(p).callsign} · ${X.lookText(look)}`;
+    };
+    let stop;
+    if (window.__ovMotionStart) {
+      window.__ovMotion = update; window.__ovMotionStart(settings.lat, settings.lon);
+      stop = () => { window.__ovMotionStop(); window.__ovMotion = null; };
+    } else {
+      // iPhone browsers: alpha starts from an arbitrary direction and the compass heading comes
+      // separately, reliable while the phone is fairly flat. Learn the difference then, and keep it.
+      let shift = null;
+      const onAngles = e => {
+        if (e.alpha == null) return;
+        let alpha = e.alpha;
+        if (typeof e.webkitCompassHeading === "number") {
+          if (Math.abs(e.beta) < 50 || shift == null) shift = 360 - e.webkitCompassHeading - e.alpha;
+          alpha += shift;
+        } else if (!e.absolute) return;
+        update(X.matrixFromAngles(alpha, e.beta, e.gamma), 0);
+      };
+      const type = "ondeviceorientationabsolute" in window ? "deviceorientationabsolute" : "deviceorientation";
+      window.addEventListener(type, onAngles);
+      stop = () => window.removeEventListener(type, onAngles);
+    }
+    const timer = setTimeout(() => { if (!got) msg.textContent = "No compass reading from this device. " + ($("finderInfo").textContent || ""); }, 4000);
+    finding = { hex, stop: () => { clearTimeout(timer); stop(); } };
+  }
+  function closeFinder() { if (finding) finding.stop(); finding = null; $("finder").hidden = true; }
+  $("finderClose").onclick = closeFinder;
+
+  /* ---------- logbook ---------- */
+
+  // The logbook lives in localStorage (it stays small). Start it from the existing log, so
+  // types you've already met don't count as new.
+  let book = JSON.parse(localStorage.getItem("overhead.book") || "null"), bookChanged = true;
+  if (!book) {
+    // The log only has planes that passed overhead, but the logbook collects from farther out, so
+    // the three quiet days before "first ever" alerts still start now.
+    book = X.newBook(Date.now());
+    for (const h of history.slice().reverse()) X.addToBook(book, { hex: h.hex || h.title, type: h.type }, h.t);
+  }
+  const saveBook = () => { localStorage.setItem("overhead.book", JSON.stringify(book)); bookChanged = true; };
+  /** Put an airborne plane within 10 nm (or the radar range, if smaller) in the logbook.
+   *  Returns why its type is unusual, or null (see rarity in extras.js). */
+  async function logPlane(p, now) {
+    const hex = p.ac.hex;
+    if (!hex || p.alt === "ground" || p.dist > Math.min(10, settings.viewNm) || (book.today.includes(hex) && sameDay(now))) return null;
+    // Some feeds leave out the type. Look it up in the background and log the plane next time round.
+    if (!p.ac.t && !(hex.toLowerCase() in typeCache)) { enrich(p.ac); return null; }
+    await enrich(p.ac);
+    const rare = X.rarity(book, p.ac.t, now), al = X.airlineOf(p.ac, airlines);
+    if (!X.addToBook(book, { hex, type: p.ac.t, airline: al && al.code, military: !!(p.ac.dbFlags & 1), heli: isHeli(p.ac) }, now)) return null;
+    saveBook();
+    routeOf(p).then(leg => { if (leg) { X.addRouteToBook(book, leg, now); saveBook(); } }).catch(() => {});
+    return rare;
+  }
+  const sameDay = now => { const d = new Date(now); return book.day === `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+  /** Draw the logbook card, only when something changed. */
+  function renderBook(force) {
+    if (!bookChanged && !force) return;
+    bookChanged = false;
+    const count = o => Object.keys(o).length, all = X.badges(book), won = all.filter(b => b.done).length;
+    $("bookTiles").innerHTML = [["Planes", book.planes], ["Types", count(book.types)], ["Airlines", count(book.airlines)], ["Airports", count(book.airports)]]
+      .map(([k, n]) => `<div><b>${n.toLocaleString("en-US")}</b><span>${k}</span></div>`).join("");
+    $("badgeCount").textContent = `${won} of ${all.length} badges`;
+    $("badges").innerHTML = all.map(b => `<div class="bdg${b.done ? " won" : ""}" title="${esc(b.how)}"><i>${b.emoji}</i><b>${esc(b.name)}</b>
+      <span>${b.done ? esc(b.how) : `${esc(b.how)} (${b.have.toLocaleString("en-US")} of ${b.need.toLocaleString("en-US")})`}</span></div>`).join("");
+    // The three collections, most seen first.
+    const list = (o, name) => Object.entries(o).sort((a, b) => b[1].n - a[1].n).map(([k, e]) =>
+      `<div><span>${esc(name(k))}</span><b>${e.n.toLocaleString("en-US")}</b></div>`).join("") || '<div class="muted">None yet.</div>';
+    const towns = {}; for (const a of Object.values(routeAirports)) towns[a[0]] = a[1];
+    $("bookTypes").innerHTML = list(book.types, k => (TYPE_NAMES[k] ? `${TYPE_NAMES[k]} (${k})` : k));
+    $("bookAirlines").innerHTML = list(book.airlines, k => (airlines[k] ? airlines[k][0] : k));
+    $("bookAirports").innerHTML = list(book.airports, k => (towns[k] ? `${towns[k]} (${k})` : k));
+  }
+  // Names load after the first drawing, so refresh the lists when they're opened.
+  $("bookLists").addEventListener("toggle", () => renderBook(true), true);
+
+  /* ---------- replay ---------- */
+
+  const FRAME_MS = 10000, KEEP_FRAMES_MS = 86400000;
+  let lastFrame = 0, lastPrune = 0, polledAt = 0;
+  /** Save where every plane on the radar is, every 10 seconds, and drop frames over a day old. */
+  function recordFrame() {
+    const now = polledAt = Date.now();
+    if (now - lastFrame < FRAME_MS - 500) return;
+    lastFrame = now;
+    const list = planes.filter(p => p.dist <= settings.viewNm && p.alt !== "ground" && p.ac.hex).map(({ ac }) =>
+      [ac.hex, (ac.flight || "").trim(), ac.r || "", ac.t || "", +ac.lat.toFixed(5), +ac.lon.toFixed(5), altitudeOf(ac), Math.round(ac.track ?? -1), Math.round(ac.gs ?? -1), ac.dbFlags || 0]);
+    dbDo("frames", "readwrite", s => s.put({ t: now, p: list }));
+    if (now - lastPrune > 600000) { lastPrune = now; dbDo("frames", "readwrite", s => s.delete(IDBKeyRange.upperBound(now - KEEP_FRAMES_MS))); }
+  }
+  let replay = null;   // { frames, i, t, speed, playing, planes, last } while replaying
+  const shownPlanes = () => (replay ? replay.planes : planes);
+  /** The planes at the replay's current moment, gliding between the saved positions. */
+  function replayPlanes() {
+    const { frames, t } = replay;
+    let i = replay.i;
+    while (i + 1 < frames.length && frames[i + 1].t <= t) i++;
+    while (i > 0 && frames[i].t > t) i--;
+    replay.i = i;
+    const a = frames[i], b = frames[i + 1], gap = b ? b.t - a.t : 0, f = b && gap <= 30000 ? (t - a.t) / gap : 0;
+    const next = new Map(f ? b.p.map(x => [x[0], x]) : []);
+    return classify(a.p.map(x => {
+      const n = next.get(x[0]) || x, mix = k => x[k] + (n[k] - x[k]) * f;
+      return { hex: x[0], flight: x[1], r: x[2] || undefined, t: x[3] || undefined, lat: mix(4), lon: mix(5),
+        alt_baro: typeof x[6] === "number" && typeof n[6] === "number" ? mix(6) : x[6] ?? undefined,
+        track: x[7] < 0 ? undefined : x[7], gs: x[8] < 0 ? undefined : x[8], dbFlags: x[9] };
+    }), settings);
+  }
+  async function openReplay() {
+    const span = +$("replaySpan").value * 3600000;
+    const frames = await dbDo("frames", "readonly", s => s.getAll(IDBKeyRange.lowerBound(Date.now() - span)));
+    if (!frames || frames.length < 2) {
+      $("replayTime").textContent = "Nothing recorded yet. Overhead records while it's watching."; $("replayBar").hidden = false; return;
+    }
+    replay = { frames, i: 0, t: frames[0].t, playing: true, planes: [], last: 0 };
+    $("replaySeek").min = frames[0].t; $("replaySeek").max = frames[frames.length - 1].t; $("replaySeek").step = 1000;
+    $("replayBar").hidden = false; $("replayBtn").textContent = "Back to live";
+    showReplay(); requestAnimationFrame(stepReplay);
+  }
+  function closeReplay() {
+    replay = null; $("replayBar").hidden = true; $("replayBtn").textContent = "Replay"; $("replayTime").textContent = "";
+    draw(); renderList(); renderPhoto();
+  }
+  /** Draw the radar as it was at replay.t. */
+  function showReplay() {
+    replay.planes = replayPlanes();
+    $("replaySeek").value = replay.t; $("replayPlay").textContent = replay.playing ? "Pause" : "Play";
+    $("replayTime").textContent = new Date(replay.t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit", second: "2-digit" });
+    draw(); renderList();
+  }
+  function stepReplay(now) {
+    if (!replay) return;
+    const dt = replay.last ? now - replay.last : 0;
+    if (dt >= 100 || !replay.last) {   // ten redraws a second is smooth enough here
+      replay.last = now;
+      if (replay.playing) {
+        replay.t += dt * +$("replaySpeed").value;
+        // Skip over time when the app wasn't watching.
+        const b = replay.frames[replay.i + 1];
+        if (b && b.t - replay.frames[replay.i].t > 30000 && replay.t < b.t) replay.t = b.t;
+        const end = replay.frames[replay.frames.length - 1].t;
+        if (replay.t >= end) { replay.t = end; replay.playing = false; }
+        showReplay();
+      }
+    }
+    requestAnimationFrame(stepReplay);
+  }
+  $("replayBtn").onclick = () => (replay || !$("replayBar").hidden ? closeReplay() : openReplay());
+  $("replaySpan").onchange = () => { replay = null; openReplay(); };
+  $("replaySeek").oninput = () => { if (replay) { replay.t = +$("replaySeek").value; replay.playing = false; showReplay(); } };
+  $("replayPlay").onclick = () => {
+    if (!replay) return;
+    replay.playing = !replay.playing;
+    if (replay.playing && replay.t >= replay.frames[replay.frames.length - 1].t) replay.t = replay.frames[0].t;
+    showReplay();
+  };
+
+  /* ---------- places and rules ---------- */
+
+  function currentPlace() { return (settings.places || []).find(p => p.id === settings.place) || null; }
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  /** Refresh the place picker above the radar and the list in Settings. */
+  function renderPlaces() {
+    const list = settings.places || [];
+    $("placeSel").innerHTML = `<option value="">📍 Where I am</option>` + list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("") +
+      `<option value="+">Add a place…</option>`;
+    $("placeSel").value = currentPlace() ? settings.place : "";
+    $("placeList").innerHTML = list.map(p => `<div class="item"><span>${esc(p.name)} <span class="muted">${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}</span></span>
+      <button data-id="${esc(p.id)}" aria-label="Delete ${esc(p.name)}">Delete</button></div>`).join("") || '<div class="muted">No saved places yet.</div>';
+  }
+  $("placeSel").onchange = () => {
+    const v = $("placeSel").value;
+    if (v === "+") { renderPlaces(); $("settingsBox").open = true; $("placeName").scrollIntoView({ block: "center" }); $("placeName").focus(); return; }
+    if (replay) closeReplay();
+    trails.clear();
+    const p = settings.places.find(x => x.id === v);
+    if (p) return applyLocation(p.lat, p.lon, p.id);
+    settings.place = null; saveSettings();
+    setStatus("Finding your location…");
+    locate((lat, lon) => { if (!settings.place) applyLocation(lat, lon); }, msg => setStatus(msg, "err"));
+  };
+  $("placeAdd").onclick = () => {
+    const name = $("placeName").value.trim(), lat = parseFloat($("lat").value), lon = parseFloat($("lon").value);
+    if (!name) { note("placeNote", "Give the place a name first."); return; }
+    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) { note("placeNote", "Enter its latitude and longitude above first."); return; }
+    const p = { id: newId(), name: name.slice(0, 30), lat, lon };
+    settings.places = [...(settings.places || []), p]; $("placeName").value = "";
+    applyLocation(lat, lon, p.id); note("placeNote", `Saved ${p.name}. Overhead is now watching there.`);
+  };
+  $("placeList").onclick = e => {
+    const id = e.target.dataset.id; if (!id) return;
+    settings.places = settings.places.filter(p => p.id !== id);
+    if (settings.place === id) settings.place = null;
+    saveSettings(); renderPlaces();
+  };
+
+  function renderRules() {
+    $("ruleList").innerHTML = (settings.rules || []).map(r => `<div class="item"><span>${r.name ? `<b>${esc(r.name)}</b> ` : ""}<span class="muted">${esc(X.ruleText(r))}</span></span>
+      <button data-id="${esc(r.id)}" aria-label="Delete rule">Delete</button></div>`).join("") || '<div class="muted">No rules yet.</div>';
+  }
+  $("ruleAdd").onclick = () => {
+    const n = id => { const v = parseFloat($(id).value); return Number.isFinite(v) && v >= 0 ? v : null; };
+    const r = { id: newId(), name: $("ruleName").value.trim().slice(0, 40), types: $("ruleTypes").value.trim().toUpperCase(), airlines: $("ruleAirlines").value.trim().toUpperCase(),
+      kind: $("ruleKind").value, below: n("ruleBelow"), above: n("ruleAbove"), within: n("ruleWithin") };
+    if (X.ruleText(r) === X.ruleText({})) { note("ruleNote", "Fill in at least one condition."); return; }
+    settings.rules = [...(settings.rules || []), r]; saveSettings(); renderRules();
+    for (const id of ["ruleName", "ruleTypes", "ruleAirlines", "ruleKind", "ruleBelow", "ruleAbove", "ruleWithin"]) $(id).value = "";
+    note("ruleNote", "Rule added.");
+  };
+  $("ruleList").onclick = e => {
+    const id = e.target.dataset.id; if (!id) return;
+    settings.rules = settings.rules.filter(r => r.id !== id); saveSettings(); renderRules();
+  };
+
+  /* ---------- wall display ---------- */
+
+  // Moves the radar into a full-screen layout with a clock and the nearest plane in large type.
+  // Add ?wall to the address to open straight into it, for a TV or a kiosk.
+  const radarHome = document.querySelector(".radarWrap").parentNode, radarNext = document.querySelector(".radarWrap").nextSibling;
+  let wallTimer = null;
+  function openWall() {
+    if (!$("wall").hidden) return;
+    $("wall").hidden = false; document.body.classList.add("walled");
+    $("wallRadar").append(document.querySelector(".radarWrap"));
+    document.documentElement.requestFullscreen?.().catch(() => {});   // the layout fills the window even if this is refused
+    wallTimer = setInterval(wallClock, 1000); wallClock(); renderWall();
+    if (!running) startWatching();
+  }
+  function closeWall() {
+    if ($("wall").hidden) return;
+    $("wall").hidden = true; document.body.classList.remove("walled"); clearInterval(wallTimer);
+    radarHome.insertBefore(document.querySelector(".radarWrap"), radarNext);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+  const wallClock = () => ($("wallClock").textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+  /** The nearest airborne plane beside (or under) the wall radar. */
+  async function renderWall() {
+    if ($("wall").hidden) return;
+    const p = planes.find(x => x.alt !== "ground" && x.dist <= settings.viewNm);
+    const n = planes.filter(x => x.alt !== "ground" && x.dist <= settings.viewNm).length;
+    $("wallCount").textContent = `${n} plane${n === 1 ? "" : "s"} within ${settings.viewNm} nm`;
+    if (!p) { $("wallPlane").innerHTML = '<div class="wk">Quiet skies</div>'; return; }
+    const d = describe(p), al = X.airlineOf(p.ac, airlines), leg = await routeOf(p).catch(() => null);
+    $("wallPlane").innerHTML = `<div class="wl${p.overhead ? " over" : ""}">${p.overhead ? "Overhead now" : "Nearest plane"}</div>
+      <div class="wc">${esc(d.callsign)}</div><div class="wk">${esc(TYPE_NAMES[p.ac.t] || d.kind)}</div>
+      ${al ? `<div class="wk">${esc(al.name)}</div>` : ""}${leg ? `<div class="wr">${esc(leg.from[1])} → ${esc(leg.to[1])}</div>` : ""}
+      <div class="wn">${esc(d.alt)}<br>${p.dist.toFixed(1)} nm ${X.windName(p.brg)}</div>`;
+  }
+  $("wallBtn").onclick = openWall;
+  $("wallClose").onclick = closeWall;
+  document.addEventListener("keydown", e => { if (e.key === "Escape") { closeWall(); closeFinder(); } });
+  // Leaving full screen with the browser's own control closes the wall display too.
+  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) closeWall(); });
+  if (new URLSearchParams(location.search).has("wall")) setTimeout(openWall, 0);
+
   // First paint with whatever is saved, then locate and start watching (see launch()).
-  renderLog(); draw();
+  renderPlaces(); renderRules(); renderBook(true); renderLog(); draw();
   if (settings.lat != null) setStatus("Ready");
   launch();
 })();
