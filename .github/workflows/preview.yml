@@ -29,21 +29,15 @@ jobs:
           lsappinfo info -only ApplicationType Overhead >> /tmp/o 2>&1 || true
           osascript -e 'tell application "System Events" to tell process "Overhead" to click menu bar item 1 of menu bar 2' >> /tmp/o 2>&1 || true
           sleep 3; screencapture -x /tmp/c.png || true
-          osascript -e 'tell application "System Events" to tell process "Overhead" to get entire contents of window 1' >> /tmp/o 2>&1 || true
-          osascript -e 'tell application "System Events" to tell process "Overhead" to click button 2 of group 1 of window 1' >> /tmp/o 2>&1 || true
-          osascript -e 'tell application "System Events" to tell process "Overhead" to click (first UI element of (entire contents of window 1) whose name is "Open Overhead")' >> /tmp/o 2>&1 || true
+          osascript -e 'tell application "System Events" to tell process "Overhead" to click button 1 of group 1 of window 1' >> /tmp/o 2>&1 || true
           sleep 8; screencapture -x /tmp/d.png || true
           lsappinfo info -only ApplicationType Overhead >> /tmp/o 2>&1 || true
           pgrep -l Overhead >> /tmp/o || echo "NOT RUNNING" >> /tmp/o
+          osascript -e 'tell application "System Events" to tell process "Overhead" to click menu item "Show in Menu Bar" of menu 1 of menu bar item "Overhead" of menu bar 1' >> /tmp/o 2>&1 || true
+          sleep 2; osascript -e 'tell application "System Events" to tell process "Overhead" to count menu bars' >> /tmp/o 2>&1 || true
+          osascript -e 'tell application "System Events" to tell process "Overhead" to click (first button of window 1 whose subrole is "AXCloseButton")' >> /tmp/o 2>&1 || true
+          sleep 3; pgrep -l Overhead >> /tmp/o || echo "QUIT" >> /tmp/o
           echo "::notice title=maclog::$(tr '\n' '|' < /tmp/o)"
           sips -c 620 760 --cropOffset 0 260 /tmp/c.png --out /tmp/crop.png >/dev/null; sips -g pixelWidth -g pixelHeight /tmp/c.png
       - if: always()
-        run: bash preview/emit.sh widget widget.jpg 900
-      - if: always()
-        run: bash preview/emit.sh mac_a /tmp/a.png 1100
-      - if: always()
-        run: bash preview/emit.sh mac_c /tmp/c.png 1300
-      - if: always()
-        run: bash preview/emit.sh mac_crop /tmp/crop.png 760
-      - if: always()
-        run: bash preview/emit.sh mac_d /tmp/d.png 900
+        run: bash preview/emit.sh mac_d /tmp/d.png 1100
